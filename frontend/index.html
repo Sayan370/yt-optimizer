@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yt Optimizer — Multi-Clip AI Shorts & Scheduler</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
+</head>
+<body class="antialiased">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-[#070a13]/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-mobile-menu" type="button" class="mobile-menu-btn lg:hidden" aria-label="Open menu">☰</button>
+        <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-gradient-to-br from-violet-600 to-pink-500 flex items-center justify-center text-base sm:text-lg shadow-lg shadow-violet-500/30">
+          🎬
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight truncate bg-gradient-to-r from-violet-300 to-pink-300 bg-clip-text text-transparent">
+            Yt Optimizer
+          </h1>
+          <p class="hidden sm:block text-[11px] text-slate-400 truncate">Multi-Clip Gemini Veo • Seamless Stitch • Thumbnail • Publish & Schedule</p>
+        </div>
+      </div>
+
+      <!-- Desktop Tabs -->
+      <nav class="hidden lg:flex items-center gap-1 bg-white/5 p-1 rounded-xl border border-white/10">
+        <button class="tab-btn active" data-tab="studio">✨ Create Studio</button>
+        <button class="tab-btn" data-tab="unlisted">🔗 Optimize Unlisted</button>
+        <button class="tab-btn" data-tab="public">📊 Boost Public</button>
+        <button class="tab-btn" data-tab="channels">📺 Channels</button>
+        <button class="tab-btn" data-tab="schedule">📅 Schedule Queue <span id="nav-sched-count" class="badge badge-violet hidden">0</span></button>
+        <button class="tab-btn" data-tab="library">🎞️ Library</button>
+      </nav>
+
+      <!-- Status Pills + Settings -->
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <span id="pill-gemini" class="badge badge-warn hidden sm:inline-flex">Gemini Preview</span>
+        <select id="pill-youtube-select" class="badge badge-ok cursor-pointer outline-none pr-5" style="appearance:auto;" title="Click to switch active YouTube channel">
+          <option value="">YouTube Preview</option>
+        </select>
+        <button id="btn-open-settings" class="btn-secondary hidden lg:inline-flex">⚙️ Settings</button>
+        <button id="btn-logout" class="btn-secondary hidden" title="Sign out">🚪 Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Collapsible Sidebar Drawer -->
+  <div id="mobile-sidebar-backdrop" class="mobile-sidebar-backdrop hidden lg:hidden"></div>
+  <aside id="mobile-sidebar" class="mobile-sidebar lg:hidden" aria-label="Mobile navigation">
+    <div class="flex items-center justify-between pb-4 border-b border-white/10">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-600 to-pink-500 flex items-center justify-center text-sm">🎬</div>
+        <span class="font-extrabold text-sm bg-gradient-to-r from-violet-300 to-pink-300 bg-clip-text text-transparent">Yt Optimizer</span>
+      </div>
+      <button id="btn-close-sidebar" type="button" class="btn-secondary py-1 px-2.5 text-xs" aria-label="Close menu">✕</button>
+    </div>
+
+    <div class="py-4 flex-1 space-y-1.5 overflow-y-auto">
+      <button class="sidebar-tab-btn tab-btn active w-full justify-start" data-tab="studio">✨ Create Studio</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="unlisted">🔗 Optimize Unlisted</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="public">📊 Boost Public</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="channels">📺 Channels</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="schedule">📅 Schedule Queue</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="library">🎞️ Library</button>
+    </div>
+
+    <div class="pt-4 border-t border-white/10 space-y-2">
+      <button id="btn-sidebar-settings" type="button" class="btn-secondary w-full text-left">⚙️ Settings</button>
+      <button id="btn-sidebar-logout" type="button" class="btn-secondary w-full text-left text-rose-300">🚪 Logout</button>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-3 sm:px-5 py-4 sm:py-6">
+
+    <!-- TAB 1: CREATE STUDIO -->
+    <section id="tab-studio" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- Left Column: Builder Form + Pipeline -->
+      <div class="lg:col-span-5 flex flex-col gap-5">
+
+        <div class="card p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">1. Create or Upload Video</h2>
+            <span id="pill-ffmpeg" class="badge badge-warn">FFmpeg check...</span>
+          </div>
+
+          <!-- Source Mode Switcher -->
+          <div class="grid grid-cols-2 gap-1.5 bg-white/5 p-1 rounded-xl border border-white/10">
+            <button id="src-mode-upload" class="tab-btn active justify-center text-xs">📤 Upload (Gemini/Flow)</button>
+            <button id="src-mode-ai" class="tab-btn justify-center text-xs">🤖 AI Generate (Paid API)</button>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Target YouTube Channel</label>
+            <select id="channel-select" class="input-field"></select>
+          </div>
+
+          <div id="custom-channel-fields" class="hidden grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-white/5 border border-white/10">
+            <input id="custom-name" class="input-field text-xs" placeholder="Channel name" />
+            <input id="custom-niche" class="input-field text-xs" placeholder="Niche (e.g. Devotional, Tech)" />
+            <input id="custom-tone" class="input-field text-xs col-span-2" placeholder="Tone (e.g. Epic, divine, inspiring)" />
+          </div>
+
+          <!-- UPLOAD MODE PANEL (DEFAULT - 100% FREE with Jio Gemini AI Pro + gemini-4-hydrogen) -->
+          <div id="upload-panel" class="space-y-3">
+            <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200 leading-relaxed">
+              <b>Free Tier Friendly:</b> Upload 1 or more clips you generated in <b>Gemini / Flow</b>. We stitch them seamlessly, let <b>gemini-4-hydrogen</b> watch your video for SEO &amp; music cues, build a thumbnail from the best frame, and <b>auto-delete the local video after YouTube upload</b>.
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Upload Video Clip(s) (MP4 / MOV / WEBM)</label>
+              <input id="up-clips" type="file" accept="video/*" multiple class="input-field text-xs" />
+              <p id="up-clips-count" class="text-[11px] text-slate-400 mt-1">Select 1 clip, or multiple ≤10s clips to stitch into 1 cohesive Short.</p>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Short Topic / Hint (Optional)</label>
+              <input id="up-hint" class="input-field text-xs" placeholder="e.g. Lord Shiva cosmic Tandav — divine destroyer & calm" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-300 mb-1">Background Music (Optional)</label>
+                <input id="up-music" type="file" accept="audio/*" class="input-field text-[11px]" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-300 mb-1">Custom Thumbnail (Optional)</label>
+                <input id="up-thumb" type="file" accept="image/*" class="input-field text-[11px]" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Color Grade Preset</label>
+                <select id="up-aesthetic-select" class="input-field text-xs"></select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Clip Transition</label>
+                <select id="up-transition-select" class="input-field text-xs"></select>
+              </div>
+            </div>
+
+            <button id="btn-upload-analyze" class="btn-primary w-full text-sm">
+              ✨ Stitch, Analyze with Gemini 4 Hydrogen &amp; Optimize
+            </button>
+          </div>
+
+          <!-- AI API GENERATE PANEL (OPTIONAL PAID API) -->
+          <div id="ai-panel" class="hidden space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Short Idea / Topic</label>
+            <textarea id="topic-input" rows="3" class="input-field" placeholder="e.g. What happens inside a quantum computer in the first millisecond..."></textarea>
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              <span class="chip" data-idea="What happens inside a quantum computer in the first millisecond">Quantum Millisecond</span>
+              <span class="chip" data-idea="The dark psychology trick behind instant first impressions">First Impression Hack</span>
+              <span class="chip" data-idea="What falling into a supermassive black hole actually looks like">Inside a Black Hole</span>
+            </div>
+          </div>
+
+          <!-- Multi-Clip Duration Slider -->
+          <div class="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/25 space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-violet-200">Target Video Length</label>
+              <span id="duration-display" class="text-sm font-extrabold text-white">30s</span>
+            </div>
+            <input id="duration-slider" type="range" min="10" max="60" step="5" value="30" />
+            <div class="flex items-center justify-between text-[11px] text-violet-200/80">
+              <span id="clip-plan-label">Auto-splits into 3 × 10s clips (Gemini 10s limit)</span>
+              <span class="badge badge-violet">1 Seamless Video</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Visual Aesthetic</label>
+              <select id="aesthetic-select" class="input-field text-xs"></select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Clip Transition Rhythm</label>
+              <select id="transition-select" class="input-field text-xs"></select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 items-end">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Viral Hook Style</label>
+              <select id="hook-select" class="input-field text-xs"></select>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300 p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+              <input id="frame-chain-toggle" type="checkbox" checked class="accent-violet-500" />
+              <span>Chain last frame → next clip</span>
+            </label>
+          </div>
+
+          <button id="btn-generate" class="btn-primary w-full text-sm">
+            🚀 Generate Seamless Multi-Clip Short
+          </button>
+          </div>
+        </div>
+
+        <!-- Live 5-Stage Pipeline Tracker -->
+        <div class="card p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">2. Autonomous Agent Pipeline</h2>
+            <span id="pipeline-pct" class="badge badge-violet">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+            <div id="pipeline-bar" class="h-full bg-gradient-to-r from-violet-500 to-pink-500 transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <p id="pipeline-msg" class="text-xs text-slate-300">Ready to build your Short.</p>
+
+          <div class="space-y-2" id="pipeline-steps">
+            <div class="step-row" data-step="storyboard"><span>🧩</span><div class="text-xs"><div class="font-semibold">Storyboard & Style Bible</div><div class="text-slate-400">Locks palette, lens, BPM & beat anchors across clips</div></div></div>
+            <div class="step-row" data-step="rendering"><span>🎥</span><div class="text-xs"><div class="font-semibold">Multi-Clip Veo Renderer</div><div class="text-slate-400">Generates ≤10s clips with frame-chaining</div></div></div>
+            <div class="step-row" data-step="stitching"><span>🎞️</span><div class="text-xs"><div class="font-semibold">Seamless FFmpeg Stitcher</div><div class="text-slate-400">Color-normalizes & joins clips with xfade rhythm</div></div></div>
+            <div class="step-row" data-step="research_seo"><span>📈</span><div class="text-xs"><div class="font-semibold">Market Research & Viral SEO</div><div class="text-slate-400">Title, description, tags & lowercase hashtags</div></div></div>
+            <div class="step-row" data-step="thumbnail"><span>🖼️</span><div class="text-xs"><div class="font-semibold">Eye-Catchy Thumbnail</div><div class="text-slate-400">Generates high-CTR 9:16 cover (Imagen 3 / Pillow)</div></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Result Preview, Thumbnail, SEO & Publish/Schedule -->
+      <div class="lg:col-span-7 flex flex-col gap-5">
+
+        <!-- Empty State -->
+        <div id="result-empty" class="card p-12 text-center flex flex-col items-center justify-center min-h-[420px]">
+          <div class="text-5xl mb-3">🎥</div>
+          <h3 class="text-lg font-bold mb-1">Your Studio Canvas</h3>
+          <p class="text-sm text-slate-400 max-w-md">
+            Pick your channel, choose a duration (10s–60s), and click Generate. VeoShorts will stitch multiple ≤10s Gemini Veo clips into one cohesive Short, design a thumbnail, research viral SEO, and let you post or schedule it right here.
+          </p>
+        </div>
+
+        <!-- Populated Result Workspace -->
+        <div id="result-workspace" class="hidden flex flex-col gap-5">
+
+          <!-- Media Preview Row -->
+          <div class="card p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-base font-bold">3. Preview Video & Thumbnail</h2>
+                <p id="result-subtitle" class="text-xs text-slate-400"></p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="result-viral-score" class="badge badge-ok">Viral Score: --%</span>
+                <span id="result-publish-badge" class="badge badge-violet">Draft</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5 justify-items-center">
+              <!-- Video Preview -->
+              <div class="flex flex-col items-center gap-2 w-full">
+                <div class="phone-frame">
+                  <video id="result-video" controls playsinline class="w-full h-full object-cover"></video>
+                </div>
+                <a id="download-video-link" download class="btn-secondary text-xs w-full max-w-[260px] text-center">⬇️ Download Final MP4</a>
+              </div>
+
+              <!-- Thumbnail Preview -->
+              <div class="flex flex-col items-center gap-2 w-full">
+                <div class="phone-frame">
+                  <img id="result-thumbnail" alt="Generated YouTube Short Thumbnail" class="w-full h-full object-cover" />
+                </div>
+                <a id="download-thumb-link" download class="btn-secondary text-xs w-full max-w-[260px] text-center">⬇️ Download 9:16 Thumbnail</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Storyboard Continuity Timeline -->
+          <div class="card p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold">🔗 Multi-Clip Continuity Timeline</h3>
+              <span id="style-bpm-pill" class="badge badge-violet">120 BPM</span>
+            </div>
+            <p id="style-bible-summary" class="text-xs text-slate-400"></p>
+            <div id="storyboard-clips" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+          </div>
+
+          <!-- Editable Viral Metadata -->
+          <div class="card p-5 space-y-3.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold">4. Viral Metadata (Editable)</h3>
+              <button id="btn-save-meta" class="btn-secondary text-xs">💾 Save Changes</button>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label class="font-semibold text-slate-300">Short Title</label>
+                <span id="title-char-count" class="text-slate-400">0/60</span>
+              </div>
+              <input id="meta-title" class="input-field font-semibold" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Description</label>
+              <textarea id="meta-description" rows="4" class="input-field text-xs font-mono"></textarea>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <label class="font-semibold text-slate-300">Hashtags (strictly lowercase)</label>
+                  <button class="text-violet-300 hover:underline text-[11px]" id="copy-hashtags">Copy</button>
+                </div>
+                <input id="meta-hashtags" class="input-field text-xs text-violet-200" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <label class="font-semibold text-slate-300">YouTube Tags (comma-separated)</label>
+                  <button class="text-violet-300 hover:underline text-[11px]" id="copy-tags">Copy</button>
+                </div>
+                <input id="meta-tags" class="input-field text-xs" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Pinned Comment Strategy</label>
+              <input id="meta-pinned" class="input-field text-xs" />
+            </div>
+
+            <!-- Market Research & Music Snapshot -->
+            <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5 text-xs">
+              <div class="font-semibold text-violet-300">📊 Market Research &amp; Visual Insight</div>
+              <p id="research-summary" class="text-slate-300"></p>
+              <div class="flex flex-wrap gap-1.5 pt-1" id="best-times-chips"></div>
+            </div>
+
+            <div id="music-card" class="hidden p-3 rounded-xl bg-pink-500/10 border border-pink-500/25 space-y-2 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-pink-300">🎵 Recommended Music &amp; Sound Design</span>
+                <span id="music-bpm-badge" class="badge badge-violet">-- BPM</span>
+              </div>
+              <p id="music-summary" class="text-slate-200"></p>
+              <p id="music-query" class="text-[11px] text-pink-200 font-mono"></p>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <a href="https://studio.youtube.com/channel/music" target="_blank" rel="noopener" class="btn-secondary text-[11px] py-1 px-2.5">🎶 Open YouTube Audio Library</a>
+                <button id="copy-music-query" type="button" class="btn-secondary text-[11px] py-1 px-2.5">📋 Copy Search Query</button>
+              </div>
+              <p class="text-[10px] text-slate-400">YouTube's API does not allow auto-attaching Audio Library tracks. Download a track there and upload it in <b>Background Music (Optional)</b> to auto-mix it in, or add it inside YouTube Studio.</p>
+            </div>
+          </div>
+
+          <!-- Publish Now OR Schedule -->
+          <div class="card p-5 space-y-4 border-violet-500/35">
+            <h3 class="text-sm font-bold">5. Post or Schedule to Your Channel</h3>
+
+            <div class="grid grid-cols-2 gap-2 bg-white/5 p-1 rounded-xl">
+              <button id="pub-mode-now" class="tab-btn active justify-center">⚡ Post Now</button>
+              <button id="pub-mode-schedule" class="tab-btn justify-center">📅 Schedule for Later</button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Visibility</label>
+                <select id="pub-privacy" class="input-field text-xs">
+                  <option value="public">Public</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="private">Private</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">AI / Altered Content (YouTube Disclosure)</label>
+                <select id="pub-ai-used" class="input-field text-xs">
+                  <option value="yes">Yes — Made with AI</option>
+                  <option value="no">No — Not AI-generated</option>
+                </select>
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input id="pub-pin-comment" type="checkbox" checked class="accent-violet-500" />
+              <span>Auto-post pinned comment</span>
+            </label>
+
+            <div id="schedule-controls" class="hidden space-y-3 p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/25">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-violet-200 mb-1">Publish Date & Time</label>
+                  <input id="pub-datetime" type="datetime-local" class="input-field text-xs" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-violet-200 mb-1">Timezone</label>
+                  <input id="pub-timezone" class="input-field text-xs" readonly />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-violet-100 cursor-pointer">
+                <input id="pub-native-yt" type="checkbox" checked class="accent-violet-500" />
+                <span>Use native YouTube scheduling when connected (publishes even if app is closed)</span>
+              </label>
+            </div>
+
+            <button id="btn-publish-action" class="btn-primary w-full text-sm">
+              ⚡ Publish Short to YouTube
+            </button>
+            <p id="publish-feedback" class="text-xs text-center text-slate-300 hidden"></p>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1.5: OPTIMIZE UNLISTED / PRIVATE YOUTUBE SHORTS -->
+    <section id="tab-unlisted" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Left: Channel Unlisted/Private Video List -->
+      <div class="lg:col-span-5 card p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold">🔗 Unlisted / Private / Draft Shorts</h2>
+            <p class="text-xs text-slate-400">Upload in YouTube app with a viral sound, save as Unlisted/Private/Draft, then optimize here.</p>
+          </div>
+          <button id="btn-refresh-unlisted" type="button" class="btn-secondary text-xs">🔄 Refresh</button>
+        </div>
+        <div id="unlisted-list" class="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+          <p class="text-xs text-slate-400 py-8 text-center">Click Refresh to load Unlisted/Private Shorts from your connected channel.</p>
+        </div>
+      </div>
+
+      <!-- Right: Analyze & Update Editor -->
+      <div class="lg:col-span-7 card p-5 space-y-4">
+        <div id="unlisted-empty" class="py-16 text-center text-sm text-slate-400">
+          Select an Unlisted/Private Short from the left to generate viral SEO, keep its YouTube trending sound, and publish or schedule it.
+        </div>
+
+        <div id="unlisted-editor" class="hidden space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <img id="ul-thumb-preview" class="w-16 h-24 rounded-lg object-cover border border-white/10" alt="Short Thumbnail" />
+              <div>
+                <h3 id="ul-current-title" class="text-sm font-bold"></h3>
+                <p id="ul-meta-info" class="text-xs text-slate-400"></p>
+                <a id="ul-yt-link" target="_blank" rel="noopener" class="text-xs text-violet-300 hover:underline">Open on YouTube ↗</a>
+              </div>
+            </div>
+            <span id="ul-viral-score" class="badge badge-violet hidden">Viral: --%</span>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
+            <p class="text-[11px] text-emerald-200">
+              <b>Zero Storage Guarantee:</b> Your YouTube trending sound stays untouched. Any optional local MP4 you drop below is only sent to <b>gemini-4-hydrogen</b> for frame analysis and <b>deleted immediately</b> afterwards.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-200 mb-1">Channel Persona</label>
+                <select id="ul-channel-select" class="input-field text-xs"></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-200 mb-1">Optional Local MP4 (for frame AI analysis)</label>
+                <input id="ul-video-file" type="file" accept="video/*" class="input-field text-[11px]" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-200 mb-1">Quick Topic / Scene Note (Optional)</label>
+              <input id="ul-hint" class="input-field text-xs" placeholder="e.g. Epic Lord Shiva Tandav transformation with flames & cosmic aura" />
+            </div>
+            <button id="btn-ul-analyze" type="button" class="btn-primary w-full text-xs py-2.5">
+              ✨ Analyze &amp; Generate Viral SEO (Free Tier)
+            </button>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label class="font-semibold text-slate-300">Viral Title</label>
+                <span id="ul-title-count" class="text-slate-400">0/60</span>
+              </div>
+              <input id="ul-title" class="input-field text-sm font-semibold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Description</label>
+              <textarea id="ul-description" rows="4" class="input-field text-xs font-mono"></textarea>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Hashtags (strictly lowercase)</label>
+                <input id="ul-hashtags" class="input-field text-xs text-violet-200" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Tags (comma-separated)</label>
+                <input id="ul-tags" class="input-field text-xs" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Pinned Comment</label>
+                <input id="ul-pinned" class="input-field text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Replace Thumbnail (Optional, auto-deleted)</label>
+                <input id="ul-thumb-file" type="file" accept="image/*" class="input-field text-[11px]" />
+              </div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Action / Visibility</label>
+                <select id="ul-privacy" class="input-field text-xs">
+                  <option value="public">Publish Public Now</option>
+                  <option value="unlisted">Keep Unlisted (Update SEO only)</option>
+                  <option value="private">Keep Private</option>
+                  <option value="schedule">Schedule Publish Time (YouTube Native)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">AI / Altered Content (YouTube Disclosure)</label>
+                <select id="ul-ai-used" class="input-field text-xs">
+                  <option value="yes">Yes — Made with AI</option>
+                  <option value="no">No — Not AI-generated</option>
+                </select>
+              </div>
+            </div>
+            <div id="ul-schedule-box" class="hidden">
+              <label class="block text-xs font-semibold text-violet-200 mb-1">Publish Date &amp; Time</label>
+              <input id="ul-datetime" type="datetime-local" class="input-field text-xs" />
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input id="ul-post-comment" type="checkbox" checked class="accent-violet-500" />
+              <span>Auto-post pinned comment (when publishing Public now)</span>
+            </label>
+
+            <!-- Optional 1-Click Instagram & Facebook Cross-Post -->
+            <div id="ul-meta-box" class="hidden p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2.5 text-xs">
+              <div class="font-bold text-sky-300">📱 Optional 1-Click Instagram &amp; Facebook</div>
+              <div class="flex flex-wrap gap-4">
+                <label id="ul-fb-wrap" class="hidden items-center gap-2 cursor-pointer">
+                  <input id="ul-cross-fb" type="checkbox" class="accent-sky-500" />
+                  <span>Also update/post Facebook</span>
+                </label>
+                <label id="ul-ig-wrap" class="hidden items-center gap-2 cursor-pointer">
+                  <input id="ul-cross-ig" type="checkbox" class="accent-pink-500" />
+                  <span>Also post Instagram Reel</span>
+                </label>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input id="ul-fb-vid-id" class="input-field text-[11px]" placeholder="Existing FB Video/Draft ID (optional)" />
+                <input id="ul-public-url" class="input-field text-[11px]" placeholder="Public HTTPS video URL (for IG Reels)" />
+              </div>
+              <textarea id="ul-ig-caption" rows="2" class="input-field text-[11px]" placeholder="Instagram caption (auto-generated on Analyze)"></textarea>
+              <textarea id="ul-fb-caption" rows="2" class="input-field text-[11px]" placeholder="Facebook caption (auto-generated on Analyze)"></textarea>
+              <p class="text-[10px] text-slate-400">Note: Instagram Graph API requires a public HTTPS video URL and does not allow editing already-posted Reel captions — copy the generated IG caption if editing manually.</p>
+            </div>
+
+            <button id="btn-ul-update" type="button" class="btn-primary w-full text-sm">
+              🚀 Apply SEO &amp; Update on YouTube
+            </button>
+            <p id="ul-feedback" class="text-xs text-center text-emerald-300 hidden"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1.75: BOOST EXISTING PUBLIC SHORTS (PREV vs NOW VIRAL SCORE) -->
+    <section id="tab-public" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Left: Public Shorts List -->
+      <div class="lg:col-span-5 card p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold">📊 Your Public Shorts</h2>
+            <p class="text-xs text-slate-400">Audit live Shorts, compare Previous vs. New viral score, and push upgrades.</p>
+          </div>
+          <button id="btn-refresh-public" type="button" class="btn-secondary text-xs">🔄 Refresh</button>
+        </div>
+        <div id="public-list" class="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+          <p class="text-xs text-slate-400 py-8 text-center">Click Refresh to load Public Shorts from your connected channel.</p>
+        </div>
+      </div>
+
+      <!-- Right: Audit & Upgrade Editor -->
+      <div class="lg:col-span-7 card p-5 space-y-4">
+        <div id="public-empty" class="py-16 text-center text-sm text-slate-400">
+          Select a Public Short from the left to audit its SEO, compare <b>Previous vs. New Viral Score</b>, and update it live on YouTube.
+        </div>
+
+        <div id="public-editor" class="hidden space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <img id="pub-short-thumb" class="w-16 h-24 rounded-lg object-cover border border-white/10" alt="Public Short Thumbnail" />
+              <div>
+                <h3 id="pub-short-title" class="text-sm font-bold"></h3>
+                <p id="pub-short-stats" class="text-xs text-slate-300 mt-0.5"></p>
+                <a id="pub-short-link" target="_blank" rel="noopener" class="text-xs text-violet-300 hover:underline">Open on YouTube ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/30 space-y-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-200 mb-1">Channel Persona</label>
+                <select id="bp-channel-select" class="input-field text-xs"></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-200 mb-1">Optional Focus / Topic Note</label>
+                <input id="bp-hint" class="input-field text-xs" placeholder="e.g. Kedarnath temple sunrise darshan" />
+              </div>
+            </div>
+            <button id="btn-bp-analyze" type="button" class="btn-primary w-full text-xs py-2.5">
+              🔍 Audit &amp; Compare Viral Score (Prev vs. Now)
+            </button>
+          </div>
+
+          <!-- Previous vs New Viral Score Comparison Card -->
+          <div id="bp-score-card" class="hidden p-4 rounded-xl bg-white/5 border border-white/15 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-violet-300">Viral Score Comparison</span>
+              <span id="bp-score-delta" class="badge badge-ok">+0 pts</span>
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+              <div class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-rose-200 font-semibold">Previous Score</span>
+                  <span id="bp-prev-score" class="text-lg font-extrabold text-rose-300">--%</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div id="bp-prev-bar" class="h-full bg-rose-500 transition-all duration-500" style="width: 0%"></div>
+                </div>
+                <ul id="bp-prev-issues" class="text-[11px] text-slate-300 list-disc pl-4 space-y-0.5 pt-1"></ul>
+              </div>
+              <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-emerald-200 font-semibold">New Optimized Score</span>
+                  <span id="bp-new-score" class="text-lg font-extrabold text-emerald-300">--%</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div id="bp-new-bar" class="h-full bg-emerald-500 transition-all duration-500" style="width: 0%"></div>
+                </div>
+                <ul id="bp-improvements" class="text-[11px] text-slate-200 list-disc pl-4 space-y-0.5 pt-1"></ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label class="font-semibold text-slate-300">Upgraded Title</label>
+                <span id="bp-title-count" class="text-slate-400">0/60</span>
+              </div>
+              <input id="bp-title" class="input-field text-sm font-semibold" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Upgraded Description</label>
+              <textarea id="bp-description" rows="4" class="input-field text-xs font-mono"></textarea>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Hashtags (strictly lowercase)</label>
+                <input id="bp-hashtags" class="input-field text-xs text-violet-200" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Tags (comma-separated)</label>
+                <input id="bp-tags" class="input-field text-xs" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Pinned Comment Idea</label>
+                <input id="bp-pinned" class="input-field text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">AI / Altered Content (Disclosure)</label>
+                <select id="bp-ai-used" class="input-field text-xs">
+                  <option value="yes">Yes — Made with AI</option>
+                  <option value="no">No — Not AI-generated</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1">Replace Thumbnail (Optional)</label>
+                <input id="bp-thumb-file" type="file" accept="image/*" class="input-field text-[11px]" />
+              </div>
+              <label class="flex items-center gap-2 text-xs text-slate-300 pt-4 cursor-pointer">
+                <input id="bp-post-comment" type="checkbox" class="accent-violet-500" />
+                <span>Also post pinned comment</span>
+              </label>
+            </div>
+            <button id="btn-bp-update" type="button" class="btn-primary w-full text-sm">
+              🚀 Apply Upgrade to Live Public Short
+            </button>
+            <p id="bp-feedback" class="text-xs text-center text-emerald-300 hidden"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1.9: MULTI-CHANNEL MANAGER (KEYWORDS, HASHTAGS, DESCRIPTION DEFAULTS) -->
+    <section id="tab-channels" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Left: Saved Channels List -->
+      <div class="lg:col-span-5 card p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold">📺 Your Channels</h2>
+            <p class="text-xs text-slate-400">Switch channels or customize default keywords, hashtags &amp; descriptions.</p>
+          </div>
+          <button id="btn-ch-new" type="button" class="btn-secondary text-xs">+ New</button>
+        </div>
+        <div id="channels-list" class="space-y-2.5 max-h-[600px] overflow-y-auto pr-1"></div>
+      </div>
+
+      <!-- Right: Create / Edit Channel Form -->
+      <div class="lg:col-span-7 card p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 id="ch-form-title" class="text-base font-bold">Add / Edit Channel SEO Profile</h3>
+          <button id="btn-ch-delete" type="button" class="btn-secondary text-xs text-rose-300 hidden">🗑 Delete</button>
+        </div>
+        <p class="text-xs text-slate-400">
+          Every Short you generate, optimize (Unlisted/Draft), or boost (Public) will automatically weave in this channel's <b>keywords</b>, <b>lowercase hashtags</b>, and <b>description footer</b>.
+        </p>
+
+        <input type="hidden" id="ch-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Channel Name</label>
+            <input id="ch-name" class="input-field text-sm" placeholder="e.g. Shiv Bhakt Shorts" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Niche / Theme</label>
+            <input id="ch-niche" class="input-field text-sm" placeholder="e.g. Devotional, Gods, Mythology, Travel" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Target Audience</label>
+            <input id="ch-audience" class="input-field text-xs" placeholder="e.g. Devotees & travelers (16-55)" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Tone &amp; Style</label>
+            <input id="ch-tone" class="input-field text-xs" placeholder="e.g. Reverent, epic, peaceful, inspiring" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Default Keywords / Tags (comma-separated)</label>
+          <textarea id="ch-keywords" rows="2" class="input-field text-xs" placeholder="mahadev, shiva, sanatan dharma, mythology, kedarnath, temple travel"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Default Hashtags (strictly lowercase)</label>
+          <input id="ch-hashtags" class="input-field text-xs text-violet-200" placeholder="#shorts #viral #mahadev #sanatan #devotional #travel" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Default Description Footer / Template</label>
+          <textarea id="ch-description" rows="3" class="input-field text-xs font-mono" placeholder="🙏 Har Har Mahadev! Subscribe for daily divine darshan &amp; sacred travel Shorts."></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Best Posting Hours</label>
+            <input id="ch-hours" class="input-field text-xs" placeholder="06:30, 12:00, 19:00" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">YouTube Category ID</label>
+            <select id="ch-category" class="input-field text-xs">
+              <option value="19">19 — Travel &amp; Events</option>
+              <option value="22">22 — People &amp; Blogs</option>
+              <option value="24">24 — Entertainment</option>
+              <option value="27">27 — Education</option>
+              <option value="28">28 — Science &amp; Tech</option>
+              <option value="10">10 — Music</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Accent Color</label>
+            <input id="ch-color" type="color" value="#f59e0b" class="input-field h-9 p-1 cursor-pointer" />
+          </div>
+        </div>
+
+        <button id="btn-ch-save" type="button" class="btn-primary w-full text-sm">
+          💾 Save Channel Profile
+        </button>
+
+        <!-- Per-Channel Google OAuth Link -->
+        <div class="p-4 rounded-xl bg-pink-500/10 border border-pink-500/30 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-pink-300">🔐 Link This YouTube Channel (OAuth 2.0)</h4>
+            <span id="ch-yt-badge" class="badge badge-warn">Not Linked</span>
+          </div>
+          <p class="text-[11px] text-slate-300">
+            Save this channel first, upload <b>this channel's own Google OAuth <code>client_secret.json</code></b>, then click <b>Connect</b>. Switching channels anywhere in the app automatically posts to that channel's linked YouTube account.
+          </p>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-200 mb-1">Upload <code>client_secret.json</code> for this channel</label>
+            <input id="ch-yt-secret" type="file" accept=".json" class="input-field text-[11px]" />
+          </div>
+          <div class="flex gap-2">
+            <button id="btn-ch-connect-yt" type="button" class="btn-primary flex-1 text-xs py-2">🔗 Connect This YouTube Channel</button>
+            <button id="btn-ch-disconnect-yt" type="button" class="btn-secondary text-xs hidden">Disconnect</button>
+          </div>
+        </div>
+
+        <!-- Optional Per-Channel Instagram & Facebook (Meta Graph API) -->
+        <div class="p-4 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-sky-300">📱 Instagram &amp; Facebook (Optional)</h4>
+            <span id="ch-meta-badge" class="badge badge-warn">Optional</span>
+          </div>
+          <p class="text-[11px] text-slate-300">
+            Optional: add your Meta Graph API IDs &amp; long-lived Access Token so <b>1-click Analyze</b> also crafts IG/FB captions and <b>1-click Update</b> posts/updates Facebook &amp; Instagram Reels too.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-200 mb-1">Instagram Business Account ID</label>
+              <input id="ch-ig-id" class="input-field text-xs" placeholder="e.g. 17841400000000" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-200 mb-1">Facebook Page ID</label>
+              <input id="ch-fb-id" class="input-field text-xs" placeholder="e.g. 10203040506070" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-200 mb-1">Meta Long-Lived Access Token (leave blank to keep saved)</label>
+            <input id="ch-meta-token" type="password" class="input-field text-xs" placeholder="EAAGm0PX4ZCps..." />
+          </div>
+          <p class="text-[10px] text-slate-400">Save the channel profile above after filling these fields.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SCHEDULE QUEUE -->
+    <section id="tab-schedule" class="hidden space-y-4">
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 class="text-base font-bold">📅 Scheduled Shorts Queue</h2>
+            <p class="text-xs text-slate-400">Manage upcoming automated publishes across your channel.</p>
+          </div>
+          <button id="btn-refresh-schedule" class="btn-secondary text-xs">🔄 Refresh</button>
+        </div>
+        <div id="schedule-list" class="space-y-3"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LIBRARY -->
+    <section id="tab-library" class="hidden space-y-4">
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 class="text-base font-bold">🎞️ Generated Shorts Library</h2>
+            <p class="text-xs text-slate-400">Click any Short to load it back into the Studio for editing or publishing.</p>
+          </div>
+          <button id="btn-refresh-library" class="btn-secondary text-xs">🔄 Refresh</button>
+        </div>
+        <div id="library-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="card w-full max-w-lg p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-bold">⚙️ Studio Settings & Connections</h2>
+        <button id="btn-close-settings" class="btn-secondary text-xs">✕</button>
+      </div>
+
+      <div class="space-y-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-violet-300">Google Gemini / Veo / Imagen</h3>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Gemini API Key</label>
+          <input id="set-gemini-key" type="password" class="input-field text-xs" placeholder="AIzaSy... (leave blank to keep existing)" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">Video Model</label>
+            <select id="set-veo-model" class="input-field text-xs">
+              <option value="gemini-omni-1.2-flash">Gemini Omni 1.2 Flash (Recommended)</option>
+              <option value="veo-3.1-generate-001">Veo 3.1 GA (Vertex AI)</option>
+              <option value="veo-3.1-fast-generate-001">Veo 3.1 Fast GA (Vertex AI)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">Thumbnail Image Model</label>
+            <select id="set-imagen-model" class="input-field text-xs">
+              <option value="gemini-nano-banana-3">Nano Banana 3 (Recommended)</option>
+              <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (Fast)</option>
+              <option value="imagen-3.0-generate-002">Imagen 3 (Legacy)</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Max Seconds per Clip (10s default, up to 15s for Omni 1.2)</label>
+          <input id="set-max-clip" type="number" min="5" max="15" class="input-field text-xs" value="10" />
+        </div>
+        <button id="btn-save-settings" class="btn-primary w-full text-xs py-2.5">Save Gemini Settings</button>
+      </div>
+
+      <hr class="border-white/10" />
+
+      <div class="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
+        <div class="text-xs text-slate-300">
+          <div class="font-bold text-pink-300 mb-0.5">YouTube Channel OAuth 2.0</div>
+          Each YouTube channel is now linked separately with its own <code>client_secret.json</code> inside the <b>📺 Channels</b> tab.
+        </div>
+        <button id="btn-go-channels" type="button" class="btn-secondary text-xs shrink-0">Open Channels</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login / First-Time Admin Setup Overlay -->
+  <div id="auth-overlay" class="modal-backdrop hidden" style="z-index: 90; background: radial-gradient(circle at top, rgba(139,92,246,0.22), #070a13 60%);">
+    <form id="auth-form" class="card w-full max-w-sm p-7 space-y-5 shadow-2xl border-violet-500/35">
+      <div class="text-center space-y-1">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-violet-600 to-pink-500 flex items-center justify-center text-2xl shadow-lg shadow-violet-500/30 mb-3">
+          🎬
+        </div>
+        <h2 id="auth-title" class="text-xl font-extrabold">Sign in to Yt Optimizer</h2>
+        <p id="auth-subtitle" class="text-xs text-slate-400">Protect your API keys and YouTube channel access.</p>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Username</label>
+          <input id="auth-username" type="text" required autocomplete="username" class="input-field" placeholder="e.g. admin" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Password</label>
+          <input id="auth-password" type="password" required autocomplete="current-password" class="input-field" placeholder="Enter password" />
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none pt-0.5">
+          <input id="auth-remember" type="checkbox" checked class="accent-violet-500" />
+          <span>Remember me for 30 days</span>
+        </label>
+      </div>
+
+      <p id="auth-error" class="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 hidden"></p>
+
+      <button id="btn-auth-submit" type="submit" class="btn-primary w-full text-sm">
+        🔐 Sign In
+      </button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js?v=17"></script>
+</body>
+</html>

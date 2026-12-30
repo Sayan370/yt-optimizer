@@ -1,0 +1,24 @@
+# Core API & Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-dotenv>=1.0.0
+pydantic>=2.7.0
+python-multipart>=0.0.9
+
+# Google Gemini, Veo & Imagen
+google-genai>=1.0.0
+
+# Media Processing & Thumbnails
+pillow>=10.4.0
+
+# YouTube Data API v3 & OAuth 2.0
+google-api-python-client>=2.140.0
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0
+
+# Persistent Scheduling & Database
+apscheduler>=3.10.4
+tzdata>=2024.1
+
+# HTTP Client
+httpx>=0.27.0
