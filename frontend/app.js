@@ -953,8 +953,12 @@ function bindEvents() {
   };
 
   $('btn-bp-analyze').onclick = async () => {
-    if (!state.selectedPublic) return toast('Select a Public Short first.');
+    if (!state.selectedPublic) return toast('Select a Public Short first.', 'warn');
     const v = state.selectedPublic;
+    const btn = $('btn-bp-analyze');
+    const idleLabel = '🔍 Audit & Compare Viral Score (Prev vs. Now)';
+    btn.disabled = true;
+    btn.textContent = '⏳ Queueing...';
     try {
       const fd = new FormData();
       fd.append('video_id', v.video_id);
@@ -968,11 +972,21 @@ function bindEvents() {
       fd.append('user_hint', $('bp-hint').value.trim());
 
       // Non-blocking: queues in background 1-at-a-time FIFO worker & returns immediately
-      await api('/api/youtube/public/analyze-async', { method: 'POST', body: fd });
+      const task = await api('/api/youtube/public/analyze-async', { method: 'POST', body: fd });
       updateScheduleBadge();
-      toast('Audit queued in background! Check 🔔 Task Queue when ready.');
+      toast('Audit queued! Will auto-fill right here when complete.', 'warn');
+      _watchSingleTask(task.id, btn, idleLabel, (res) => {
+        _applyPublicResult(res);
+        if (res.warning) {
+          toast(`Audit ready (fallback: ${res.warning.slice(0, 100)})`, 'warn');
+        } else {
+          toast(`Viral score boosted: ${res.prev_viral_score}% → ${res.new_viral_score}%!`, 'success');
+        }
+      });
     } catch (err) {
-      toast(err.message);
+      btn.disabled = false;
+      btn.textContent = idleLabel;
+      toast(err.message, err.message.includes('already queued') ? 'warn' : 'error');
     }
   };
 
@@ -1025,9 +1039,84 @@ function bindEvents() {
     $('ul-schedule-box').classList.toggle('hidden', e.target.value !== 'schedule');
   };
 
+function _applyUnlistedResult(r) {
+  const m = r.metadata || {};
+  $('ul-title').value = m.title || '';
+  $('ul-title-count').textContent = `${(m.title || '').length}/60`;
+  $('ul-description').value = m.description || '';
+  $('ul-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
+  $('ul-tags').value = (m.tags || []).join(', ');
+  $('ul-pinned').value = m.pinned_comment || '';
+  if ($('ul-ig-caption')) $('ul-ig-caption').value = m.instagram_caption || '';
+  if ($('ul-fb-caption')) $('ul-fb-caption').value = m.facebook_caption || '';
+  if (r.research?.viral_probability_score) {
+    $('ul-viral-score').textContent = `Viral: ${r.research.viral_probability_score}%`;
+    $('ul-viral-score').classList.remove('hidden');
+  }
+}
+
+function _applyPublicResult(r) {
+  const prev = r.prev_viral_score ?? 0;
+  const now = r.new_viral_score ?? 0;
+  const delta = r.score_delta ?? (now - prev);
+  $('bp-score-card').classList.remove('hidden');
+  $('bp-prev-score').textContent = `${prev}%`;
+  $('bp-prev-bar').style.width = `${prev}%`;
+  $('bp-new-score').textContent = `${now}%`;
+  $('bp-new-bar').style.width = `${now}%`;
+  $('bp-score-delta').textContent = `${delta >= 0 ? '+' : ''}${delta} pts boost`;
+  $('bp-prev-issues').innerHTML = (r.prev_issues || []).map((i) => `<li>${i}</li>`).join('');
+  $('bp-improvements').innerHTML = (r.improvements || []).map((i) => `<li>${i}</li>`).join('');
+  const m = r.metadata || {};
+  $('bp-title').value = m.title || '';
+  $('bp-title-count').textContent = `${(m.title || '').length}/60`;
+  $('bp-description').value = m.description || '';
+  $('bp-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
+  $('bp-tags').value = (m.tags || []).join(', ');
+  $('bp-pinned').value = m.pinned_comment || '';
+}
+
+function _watchSingleTask(taskId, btnEl, idleLabel, onComplete) {
+  clearInterval(window[`_watch_${btnEl.id}`]);
+  btnEl.disabled = true;
+  btnEl.textContent = '⏳ In Task Queue...';
+  window[`_watch_${btnEl.id}`] = setInterval(async () => {
+    try {
+      const task = await api(`/api/tasks/${taskId}`);
+      if (task.status === 'running') {
+        btnEl.textContent = '⏳ Analyzing...';
+      } else if (task.status === 'needs_action' && task.result) {
+        clearInterval(window[`_watch_${btnEl.id}`]);
+        btnEl.disabled = false;
+        btnEl.textContent = idleLabel;
+        onComplete(task.result);
+        // Auto-clear notification since user already received it on-screen
+        try { await api(`/api/tasks/${taskId}`, { method: 'DELETE' }); } catch (_) {}
+        updateScheduleBadge();
+      } else if (task.status === 'failed') {
+        clearInterval(window[`_watch_${btnEl.id}`]);
+        btnEl.disabled = false;
+        btnEl.textContent = idleLabel;
+        toast(task.message || 'AI task failed.', 'error');
+        updateScheduleBadge();
+      }
+    } catch (_) {
+      // Task was cancelled or deleted externally
+      clearInterval(window[`_watch_${btnEl.id}`]);
+      btnEl.disabled = false;
+      btnEl.textContent = idleLabel;
+      updateScheduleBadge();
+    }
+  }, 3000);
+}
+
   $('btn-ul-analyze').onclick = async () => {
-    if (!state.selectedUnlisted) return toast('Select a Short first.');
+    if (!state.selectedUnlisted) return toast('Select a Short first.', 'warn');
     const v = state.selectedUnlisted;
+    const btn = $('btn-ul-analyze');
+    const idleLabel = '✨ Analyze & Generate Viral SEO (Free Tier)';
+    btn.disabled = true;
+    btn.textContent = '⏳ Queueing...';
     try {
       const fd = new FormData();
       fd.append('video_id', v.video_id);
@@ -1039,11 +1128,21 @@ function bindEvents() {
       if (vf) fd.append('video_file', vf);
 
       // Non-blocking: queues in background 1-at-a-time FIFO worker & returns immediately
-      await api('/api/youtube/unlisted/analyze-async', { method: 'POST', body: fd });
+      const task = await api('/api/youtube/unlisted/analyze-async', { method: 'POST', body: fd });
       updateScheduleBadge();
-      toast('Queued in background! Check 🔔 Task Queue when ready.');
+      toast('Task queued! Will auto-fill right here when complete.', 'warn');
+      _watchSingleTask(task.id, btn, idleLabel, (res) => {
+        _applyUnlistedResult(res);
+        if (res.warning) {
+          toast(`Completed with fallback: ${res.warning.slice(0, 100)}`, 'warn');
+        } else {
+          toast('Viral SEO ready! Review & click Apply to post.', 'success');
+        }
+      });
     } catch (err) {
-      toast(err.message);
+      btn.disabled = false;
+      btn.textContent = idleLabel;
+      toast(err.message, err.message.includes('already queued') ? 'warn' : 'error');
     }
   };
 
@@ -1221,6 +1320,7 @@ window.editChannel = (index) => {
   $('btn-ch-delete').classList.remove('hidden');
   updateChannelYtBadge(c);
   updateChannelMetaBadge(c);
+  scrollToEditorOnMobile($('ch-form-title'));
 };
 
 async function loadUnlistedVideos() {
@@ -1254,6 +1354,13 @@ async function loadUnlistedVideos() {
   }
 }
 
+function scrollToEditorOnMobile(el) {
+  if (!el || window.innerWidth > 1024) return;
+  setTimeout(() => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
+}
+
 window.selectUnlistedVideo = (index) => {
   const v = (state.unlistedVideos || [])[index];
   if (!v) return;
@@ -1273,6 +1380,7 @@ window.selectUnlistedVideo = (index) => {
   $('ul-viral-score').classList.add('hidden');
   $('ul-feedback').classList.add('hidden');
   syncUnlistedMetaBox($('ul-channel-select')?.value || '');
+  scrollToEditorOnMobile($('unlisted-editor'));
 };
 
 async function loadPublicVideos() {
@@ -1325,6 +1433,7 @@ window.selectPublicVideo = (index) => {
   $('bp-pinned').value = '';
   $('bp-score-card').classList.add('hidden');
   $('bp-feedback').classList.add('hidden');
+  scrollToEditorOnMobile($('public-editor'));
 };
 
 function showAuthOverlay(needsSetup) {

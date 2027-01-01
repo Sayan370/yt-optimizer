@@ -479,6 +479,15 @@ def list_tasks():
     return {"tasks": db.list_active_ai_tasks(), "queue": get_queue_status()}
 
 
+@app.get("/api/tasks/{task_id}")
+def get_single_task(task_id: str):
+    """Fetch a single task's status/result (used only while user actively waits on the page)."""
+    task = db.get_ai_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
 @app.delete("/api/tasks")
 def clear_all_tasks():
     """Stop active task, drain waiting queue, delete all notifications, and free memory."""
@@ -502,6 +511,12 @@ async def analyze_unlisted_short_async(
     video_file: Optional[UploadFile] = File(None),
 ):
     """Queue Unlisted Short AI SEO analysis in the background FIFO queue (returns immediately)."""
+    existing = db.find_active_task_for_video(video_id, "unlisted_analyze")
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="This video is already queued or running in Task Queue. Please wait for it to finish.",
+        )
     ch = resolve_channel(channel_id)
     task_id = f"task_{uuid.uuid4().hex[:10]}"
     temp_path = ""
@@ -616,6 +631,12 @@ def analyze_public_short_async(
     user_hint: str = Form(""),
 ):
     """Queue Public Short audit & Viral Score comparison in the background FIFO queue."""
+    existing = db.find_active_task_for_video(video_id, "public_analyze")
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="This video is already queued or running in Task Queue. Please wait for it to finish.",
+        )
     ch = resolve_channel(channel_id)
     task_id = f"task_{uuid.uuid4().hex[:10]}"
     task = db.create_ai_task(

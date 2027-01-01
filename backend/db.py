@@ -520,6 +520,33 @@ def delete_ai_task(task_id: str) -> bool:
         conn.close()
 
 
+def find_active_task_for_video(video_id: str, task_type: str = "") -> Optional[Dict[str, Any]]:
+    """Return an existing queued/running task for the same video to prevent duplicates."""
+    conn = get_conn()
+    try:
+        if task_type:
+            row = conn.execute(
+                """
+                SELECT * FROM ai_tasks
+                WHERE target_video_id = ? AND task_type = ? AND status IN ('queued', 'running')
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (video_id, task_type),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM ai_tasks
+                WHERE target_video_id = ? AND status IN ('queued', 'running')
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (video_id,),
+            ).fetchone()
+        return _task_row_to_dict(row) if row else None
+    finally:
+        conn.close()
+
+
 def fail_stale_tasks() -> int:
     """On server startup (e.g. after CI/CD restart), mark any orphaned running/queued
     tasks and jobs as failed so they never appear stuck as 'running' forever.
