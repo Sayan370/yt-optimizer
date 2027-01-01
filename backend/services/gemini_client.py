@@ -95,18 +95,20 @@ def generate_json(
     prompt: str,
     api_key: Optional[str] = None,
     temperature: float = 0.8,
-    fallback_model: Optional[str] = "gemini-2.5-flash",
+    fallback_model: Optional[str] = None,
     max_output_tokens: int = 2048,
 ) -> Dict[str, Any]:
     """Generate structured JSON FAST via `client.models.generate_content` with
     strict 1-at-a-time concurrency and automatic post-call memory GC.
     """
+    from ..config import GEMINI_FALLBACK_MODEL
+
+    env_fb = (fallback_model or GEMINI_FALLBACK_MODEL or os.getenv("GEMINI_FALLBACK_MODEL", "")).strip()
     with _acquire_gemini_turn():
         client = get_client(api_key)
         models_to_try = [model]
-        for m in (fallback_model, "gemini-2.5-flash"):
-            if m and m not in models_to_try:
-                models_to_try.append(m)
+        if env_fb and env_fb not in models_to_try:
+            models_to_try.append(env_fb)
 
         last_err: Optional[Exception] = None
         for current_model in models_to_try:

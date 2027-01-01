@@ -24,6 +24,7 @@ DB_PATH = DB_DIR / "studio.db"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 VEO_MODEL_ID = os.getenv("VEO_MODEL_ID", "gemini-omni-1.2-flash")
 GEMINI_TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL", "gemini-4-hydrogen")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash")
 IMAGEN_MODEL_ID = os.getenv("IMAGEN_MODEL_ID", "gemini-nano-banana-3")
 
 # Available model presets for the Settings UI

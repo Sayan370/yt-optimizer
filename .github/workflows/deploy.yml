@@ -35,8 +35,9 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         env:
           DEPLOY_BRANCH: ${{ github.ref_name }}
+          ENV_FILE: ${{ secrets.ENV_FILE }}
         with:
-          envs: DEPLOY_BRANCH
+          envs: DEPLOY_BRANCH,ENV_FILE
           host: ${{ secrets.ORACLE_HOST }}
           username: ${{ secrets.ORACLE_USER }}
           key: ${{ secrets.ORACLE_SSH_KEY }}
@@ -49,6 +50,12 @@ jobs:
             echo "Pulling latest changes from $DEPLOY_BRANCH..."
             git fetch origin "$DEPLOY_BRANCH"
             git reset --hard "origin/$DEPLOY_BRANCH"
+
+            if [ -n "$ENV_FILE" ]; then
+              echo "Writing .env from GitHub Secret (chmod 600)..."
+              printf '%s\n' "$ENV_FILE" > "$APP_DIR/.env"
+              chmod 600 "$APP_DIR/.env"
+            fi
 
             echo "Installing/updating Python dependencies..."
             source .venv/bin/activate
