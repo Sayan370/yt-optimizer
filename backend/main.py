@@ -52,6 +52,7 @@ from .services.youtube_publisher import YouTubePublisher
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    db.fail_stale_tasks()
     ensure_env_admin()
     get_scheduler()
     ensure_worker_started()
@@ -648,10 +649,11 @@ def analyze_public_short_async(
             if is_cancelled(task_id):
                 db.delete_ai_task(task_id)
                 return
+            warn_note = f" (Fallback: {res['warning'][:90]})" if res.get("warning") else ""
             db.update_ai_task(
                 task_id,
                 status="needs_action",
-                message=f"Ready ({prev_s}% → {new_s}%) — click to apply upgrade.",
+                message=f"Ready ({prev_s}% → {new_s}%) — click to apply upgrade.{warn_note}",
                 result_json=res,
             )
         except Exception as e:
@@ -959,7 +961,7 @@ def analyze_public_short(
     else:
         warning = "No GEMINI_API_KEY configured."
 
-    # Fast heuristic fallback
+    # Smart keyword-aware fallback (also applies channel defaults & NEVER squashes sentences into 1 hashtag)
     issues = []
     if t_len < 25 or t_len > 60:
         issues.append("Title length is suboptimal for mobile Shorts feed.")
@@ -973,12 +975,69 @@ def analyze_public_short(
         issues.append("Hook & keyword density can be sharpened for higher CTR.")
 
     context_text = (user_hint or current_title or channel.niche).strip()
-    words = [w for w in context_text.title().split() if len(w) > 2]
-    slug = "".join(c for c in context_text.lower() if c.isalnum())[:16] or "viral"
-    hashtags = list(dict.fromkeys(["#shorts", "#viral", "#trending", f"#{slug}", "#fyp", "#explore"]))
+    low_ctx = context_text.lower()
+
+    smart_tags = list(channel.keywords or [])
+    smart_hashtags = ["#shorts", "#viral", "#trending"] + list(channel.default_hashtags or [])
+
+    # Smart entity/theme extraction for devotional, gods, festivals & travel
+    deity_map = {
+        "shiv": ("#mahadev", "lord shiva", "har har mahadev"),
+        "shiva": ("#mahadev", "lord shiva", "mahadev"),
+        "mahadev": ("#mahadev", "mahadev status", "bholenath"),
+        "ganesh": ("#ganesha", "lord ganesha", "ganpati bappa"),
+        "lakshmi": ("#laxmi", "goddess lakshmi", "mata lakshmi"),
+        "laxmi": ("#laxmi", "goddess lakshmi", "maa laxmi"),
+        "krishna": ("#krishna", "lord krishna", "radhe krishna"),
+        "ram": ("#jaishreeram", "lord rama", "jai shree ram"),
+        "hanuman": ("#hanuman", "lord hanuman", "jai bajrangbali"),
+        "durga": ("#maadurga", "goddess durga", "maa durga"),
+    }
+    matched_deity = False
+    for key, (ht, t1, t2) in deity_map.items():
+        if key in low_ctx:
+            matched_deity = True
+            smart_hashtags.append(ht)
+            smart_tags.extend([t1, t2])
+    if matched_deity or any(w in low_ctx for w in ("god", "hindu", "temple", "bhakti", "devotion", "spirit", "sanatan")):
+        smart_hashtags.extend(["#bhakti", "#devotional", "#sanatandharma"])
+        smart_tags.extend(["bhakti", "devotional shorts", "sanatan dharma", "hindu gods"])
+    if "new year" in low_ctx:
+        year = "2027" if "2027" in low_ctx else ("2026" if "2026" in low_ctx else "")
+        if year:
+            smart_hashtags.extend([f"#happynewyear{year}", f"#newyear{year}"])
+            smart_tags.extend([f"happy new year {year}", f"new year wishes {year}", f"happy new year {year} status"])
+        else:
+            smart_hashtags.append("#happynewyear")
+            smart_tags.append("happy new year wishes")
+    smart_tags.extend([context_text.lower(), "youtube shorts", "viral shorts"])
+
+    fallback_title = (
+        f"Divine Blessings for Happy New Year 2027! 🙏✨"
+        if "new year" in low_ctx and "2027" in low_ctx and matched_deity
+        else (f"Divine Blessings From {channel.name} 🙏✨" if matched_deity else f"{context_text[:52]} ✨")
+    )
+    fallback_meta = apply_channel_seo_defaults(
+        {
+            "title": fallback_title[:58],
+            "description": (
+                f"✨ Experience pure divine blessings — {context_text}.\n\n"
+                f"Share this sacred Short with your loved ones and welcome positivity, peace, and prosperity! 🙏"
+            ),
+            "tags": smart_tags,
+            "hashtags": smart_hashtags,
+            "pinned_comment": (
+                "Comment 'Har Har Mahadev 🙏' to receive divine blessings!"
+                if matched_deity
+                else "What did you think? Comment below 👇"
+            ),
+        },
+        channel,
+    )
     new_score = max(baseline + 22, 91)
     return {
         "video_id": video_id,
+        "analysis_mode": "heuristic",
         "warning": warning,
         "prev_viral_score": baseline,
         "new_viral_score": min(new_score, 96),
@@ -986,16 +1045,10 @@ def analyze_public_short(
         "prev_issues": issues[:4],
         "improvements": [
             "Rewrote title into a crisp mobile-friendly hook with emoji.",
-            "Expanded description with searchable keywords & CTA.",
-            "Added 6+ strictly lowercase hashtags including #shorts & #viral.",
+            "Expanded description with searchable keywords, channel footer & CTA.",
+            "Added relevant niche/deity/festival tags & strictly lowercase hashtags.",
         ],
-        "metadata": {
-            "title": f"{' '.join(words[:5])} Secret Revealed 🤯"[:58] if words else "Watch Till The End 🤯",
-            "description": f"{context_text}\n\n🔔 Subscribe to {channel.name} for more!\n\n{' '.join(hashtags)}",
-            "tags": list(dict.fromkeys([context_text.lower(), "youtube shorts", "viral shorts", *channel.keywords])),
-            "hashtags": hashtags,
-            "pinned_comment": "Har Har Mahadev 🙏 Comment if you felt the energy!" if channel.id == "devotional_myth" else "What did you think? Comment below 👇",
-        },
+        "metadata": fallback_meta,
     }
 
 

@@ -493,7 +493,11 @@ window.openTaskNotification = async (index) => {
   // Delete notification once clicked & opened
   await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
   updateScheduleBadge();
-  toast('Loaded completed AI result — notification cleared!');
+  if (r.warning) {
+    toast(`Loaded with fallback (Gemini note: ${r.warning.slice(0, 110)})`, 'warn');
+  } else {
+    toast('Loaded completed AI result — notification cleared!', 'success');
+  }
 };
 
 async function loadLibrary() {

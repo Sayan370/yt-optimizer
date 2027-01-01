@@ -518,3 +518,39 @@ def delete_ai_task(task_id: str) -> bool:
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+def fail_stale_tasks() -> int:
+    """On server startup (e.g. after CI/CD restart), mark any orphaned running/queued
+    tasks and jobs as failed so they never appear stuck as 'running' forever.
+    """
+    now = _utc_now()
+    conn = get_conn()
+    try:
+        c1 = conn.execute(
+            """
+            UPDATE ai_tasks
+            SET status = 'failed',
+                error = 'Interrupted by server restart',
+                message = 'Interrupted by server restart — dismiss or retry.',
+                updated_at = ?
+            WHERE status IN ('running', 'queued')
+            """,
+            (now,),
+        ).rowcount
+        c2 = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'failed',
+                stage = 'error',
+                error = 'Interrupted by server restart',
+                message = 'Interrupted by server restart — retry if needed.',
+                updated_at = ?
+            WHERE status IN ('running', 'queued')
+            """,
+            (now,),
+        ).rowcount
+        conn.commit()
+        return c1 + c2
+    finally:
+        conn.close()

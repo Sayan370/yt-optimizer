@@ -24,11 +24,18 @@ def _is_non_retryable(err: Exception) -> bool:
 
 
 def get_client(api_key: Optional[str] = None) -> genai.Client:
-    """Create a Google GenAI client using the provided key or GEMINI_API_KEY env var."""
+    """Create a Google GenAI client with an explicit 45s timeout so no request
+    can hang indefinitely and stall the single-worker queue.
+    """
     key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    kwargs: Dict[str, Any] = {}
     if key:
-        return genai.Client(api_key=key)
-    return genai.Client()
+        kwargs["api_key"] = key
+    try:
+        kwargs["http_options"] = types.HttpOptions(timeout=45000)
+    except Exception:
+        pass
+    return genai.Client(**kwargs)
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
