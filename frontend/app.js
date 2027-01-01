@@ -8,12 +8,47 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
-function toast(msg) {
+function toast(msg, type = 'auto') {
   const el = $('toast');
-  el.textContent = msg;
+  const m = String(msg || '');
+  let kind = type;
+  if (kind === 'auto') {
+    const low = m.toLowerCase();
+    if (/fail|error|invalid|missing|not found|denied|rejected|unable|could not|cannot|401|403|429|500/.test(low)) {
+      kind = 'error';
+    } else if (/warn|fallback|queue|cancel|please |select |first|no |preview|disconnect|signed out|verify|dismiss/.test(low)) {
+      kind = 'warn';
+    } else {
+      kind = 'success';
+    }
+  }
+  const icon = kind === 'error' ? '✕ ' : (kind === 'warn' ? '⚠ ' : '✓ ');
+  el.textContent = icon + m;
+  el.className = `toast toast-${kind}`;
   el.classList.remove('hidden');
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  window._toastTimer = setTimeout(() => el.classList.add('hidden'), kind === 'error' ? 4800 : 3400);
+}
+
+function confirmYouTubePost(channelId, actionText, videoTitle = '') {
+  return new Promise((resolve) => {
+    const ch = (state.channels || []).find((c) => c.id === channelId);
+    const chName = ch?.name || channelId || 'Selected Channel';
+    $('cp-channel-name').textContent = chName;
+    $('cp-action-text').textContent = actionText;
+    $('cp-video-title').textContent = videoTitle ? `Video: "${videoTitle}"` : '';
+    $('btn-cp-confirm').textContent = `✓ Yes, post to ${chName}`;
+    $('confirm-post-modal').classList.remove('hidden');
+
+    const cleanup = (ok) => {
+      $('confirm-post-modal').classList.add('hidden');
+      $('btn-cp-confirm').onclick = null;
+      $('btn-cp-cancel').onclick = null;
+      resolve(ok);
+    };
+    $('btn-cp-confirm').onclick = () => cleanup(true);
+    $('btn-cp-cancel').onclick = () => cleanup(false);
+  });
 }
 
 async function api(url, opts = {}) {
@@ -174,6 +209,7 @@ function updatePipelineUI(job) {
 function renderJobWorkspace(job) {
   state.activeJob = job;
   state.activeJobId = job.id;
+  if (job.id) localStorage.setItem('veoshorts_active_job', job.id);
   updatePipelineUI(job);
 
   if (job.status !== 'completed') return;
@@ -195,8 +231,10 @@ function renderJobWorkspace(job) {
   const pubBadge = $('result-publish-badge');
   const map = {
     draft: ['Draft', 'badge-violet'],
+    needs_review: ['Needs Review', 'badge-warn'],
     scheduled: ['Scheduled (Local)', 'badge-warn'],
     scheduled_youtube: ['Scheduled (YouTube)', 'badge-ok'],
+    publishing: ['Publishing...', 'badge-violet'],
     published: ['Published Live', 'badge-ok'],
     published_sim: ['Published (Preview)', 'badge-warn'],
     failed: ['Publish Failed', 'badge-err'],
@@ -329,10 +367,11 @@ function collectMetadataInputs() {
 
 async function updateScheduleBadge() {
   try {
-    const items = await api('/api/schedule');
+    const data = await api('/api/tasks');
+    const tasks = data.tasks || [];
     const b = $('nav-sched-count');
-    if (items.length > 0) {
-      b.textContent = items.length;
+    if (tasks.length > 0) {
+      b.textContent = tasks.length;
       b.classList.remove('hidden');
     } else {
       b.classList.add('hidden');
@@ -341,32 +380,121 @@ async function updateScheduleBadge() {
 }
 
 async function loadSchedule() {
-  const items = await api('/api/schedule');
   const el = $('schedule-list');
-  if (!items.length) {
-    el.innerHTML = `<div class="text-center text-sm text-slate-400 py-10">No scheduled Shorts yet. Generate a Short and pick a date/time to schedule it!</div>`;
+  try {
+    const data = await api('/api/tasks');
+    const tasks = data.tasks || [];
+    state.activeTasks = tasks;
+    const b = $('nav-sched-count');
+    if (tasks.length > 0) {
+      b.textContent = tasks.length;
+      b.classList.remove('hidden');
+    } else {
+      b.classList.add('hidden');
+    }
+    if (!tasks.length) {
+      el.innerHTML = `<div class="text-center text-sm text-slate-400 py-10">No active notifications. Any AI analysis, unlisted SEO, or boost task runs here in the background (1 at a time) even if you close the browser.</div>`;
+      return;
+    }
+    el.innerHTML = tasks
+      .map((t, i) => {
+        const cls = t.status === 'failed'
+          ? 'badge-err'
+          : (t.status === 'needs_action' ? 'badge-ok' : (t.status === 'running' ? 'badge-violet' : 'badge-warn'));
+        const label = t.status === 'needs_action' ? 'Ready — Next Step' : t.status.toUpperCase();
+        const typeLabel = t.task_type === 'public_analyze' ? 'Boost Public' : 'Optimize Unlisted';
+        return `
+        <div class="p-4 rounded-xl bg-white/5 border border-white/10 hover:border-violet-500/40 flex flex-wrap items-center justify-between gap-3 transition">
+          <div class="min-w-0 flex-1 cursor-pointer" onclick="openTaskNotification(${i})">
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <span class="badge ${cls}">${label}</span>
+              <span class="badge badge-violet">${typeLabel}</span>
+              <span class="text-[11px] text-slate-400">${t.channel_name || ''}</span>
+            </div>
+            <div class="font-bold text-sm truncate">${t.title || 'AI Task'}</div>
+            <div class="text-xs text-slate-300 mt-0.5">${t.message || ''}</div>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            ${t.status === 'needs_action' ? `<button class="btn-primary text-xs py-1.5 px-3" onclick="openTaskNotification(${i})">Open &amp; Apply</button>` : ''}
+            <button class="btn-secondary text-xs py-1.5 px-2.5 text-rose-300" onclick="dismissTaskNotification('${t.id}')" title="${(t.status === 'running' || t.status === 'queued') ? 'Stop & Delete' : 'Dismiss'}">${(t.status === 'running' || t.status === 'queued') ? '⏹ Stop &amp; Delete' : '✕'}</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+    clearTimeout(window._taskPollTimer);
+  } catch (err) {
+    el.innerHTML = `<div class="text-center text-xs text-amber-300 py-8">${err.message}</div>`;
+  }
+}
+
+window.dismissTaskNotification = async (taskId) => {
+  await api(`/api/tasks/${taskId}`, { method: 'DELETE' });
+  toast('Stopped & deleted task.', 'warn');
+  loadSchedule();
+  updateScheduleBadge();
+};
+
+window.openTaskNotification = async (index) => {
+  const t = (state.activeTasks || [])[index];
+  if (!t) return;
+  if (t.status !== 'needs_action' || !t.result) {
+    if (t.status === 'failed') {
+      await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
+      toast('Dismissed failed task.');
+      loadSchedule();
+    }
     return;
   }
-  el.innerHTML = items
-    .map(
-      (j) => `
-      <div class="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          ${j.thumbnail_url ? `<img src="${j.thumbnail_url}" class="w-12 h-20 rounded-lg object-cover border border-white/10" />` : ''}
-          <div>
-            <div class="font-bold text-sm">${j.metadata?.title || j.topic}</div>
-            <div class="text-xs text-slate-400">${j.channel_name} • ${j.target_duration}s • ${j.scheduled_at || 'Pending'}</div>
-            <span class="badge badge-warn mt-1">${j.publish_status === 'scheduled_youtube' ? 'Native YouTube Schedule' : 'Local Auto-Publish'}</span>
-          </div>
-        </div>
-        <div class="flex gap-2">
-          <button class="btn-secondary text-xs" onclick="openJobInStudio('${j.id}')">Edit</button>
-          <button class="btn-secondary text-xs" onclick="cancelJobSchedule('${j.id}')">Cancel</button>
-        </div>
-      </div>`
-    )
-    .join('');
-}
+  const r = t.result;
+  // Switch to the right tab and populate the generated SEO result
+  if (t.channel_id) window.activateChannel(t.channel_id, true);
+  if (t.task_type === 'unlisted_analyze') {
+    switchTab('unlisted');
+    state.selectedUnlisted = state.selectedUnlisted || { video_id: r.video_id, title: t.title, category_id: '19', privacy_status: 'unlisted' };
+    $('unlisted-empty').classList.add('hidden');
+    $('unlisted-editor').classList.remove('hidden');
+    const m = r.metadata || {};
+    $('ul-title').value = m.title || '';
+    $('ul-title-count').textContent = `${(m.title || '').length}/60`;
+    $('ul-description').value = m.description || '';
+    $('ul-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
+    $('ul-tags').value = (m.tags || []).join(', ');
+    $('ul-pinned').value = m.pinned_comment || '';
+    if ($('ul-ig-caption')) $('ul-ig-caption').value = m.instagram_caption || '';
+    if ($('ul-fb-caption')) $('ul-fb-caption').value = m.facebook_caption || '';
+    if (r.research?.viral_probability_score) {
+      $('ul-viral-score').textContent = `Viral: ${r.research.viral_probability_score}%`;
+      $('ul-viral-score').classList.remove('hidden');
+    }
+  } else if (t.task_type === 'public_analyze') {
+    switchTab('public');
+    state.selectedPublic = state.selectedPublic || { video_id: r.video_id, title: t.title, category_id: '19' };
+    $('public-empty').classList.add('hidden');
+    $('public-editor').classList.remove('hidden');
+    const prev = r.prev_viral_score ?? 0;
+    const now = r.new_viral_score ?? 0;
+    const delta = r.score_delta ?? (now - prev);
+    $('bp-score-card').classList.remove('hidden');
+    $('bp-prev-score').textContent = `${prev}%`;
+    $('bp-prev-bar').style.width = `${prev}%`;
+    $('bp-new-score').textContent = `${now}%`;
+    $('bp-new-bar').style.width = `${now}%`;
+    $('bp-score-delta').textContent = `${delta >= 0 ? '+' : ''}${delta} pts boost`;
+    $('bp-prev-issues').innerHTML = (r.prev_issues || []).map((i) => `<li>${i}</li>`).join('');
+    $('bp-improvements').innerHTML = (r.improvements || []).map((i) => `<li>${i}</li>`).join('');
+    const m = r.metadata || {};
+    $('bp-title').value = m.title || '';
+    $('bp-title-count').textContent = `${(m.title || '').length}/60`;
+    $('bp-description').value = m.description || '';
+    $('bp-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
+    $('bp-tags').value = (m.tags || []).join(', ');
+    $('bp-pinned').value = m.pinned_comment || '';
+  }
+  // Delete notification once clicked & opened
+  await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
+  updateScheduleBadge();
+  toast('Loaded completed AI result — notification cleared!');
+};
 
 async function loadLibrary() {
   const items = await api('/api/jobs');
@@ -376,27 +504,52 @@ async function loadLibrary() {
     return;
   }
   el.innerHTML = items
-    .map(
-      (j) => `
+    .map((j) => {
+      let badgeCls = 'badge-violet';
+      let badgeTxt = j.publish_status || j.status;
+      if (j.status === 'queued') { badgeCls = 'badge-warn'; badgeTxt = 'Queued'; }
+      else if (j.status === 'running') { badgeCls = 'badge-violet'; badgeTxt = `Running ${j.progress || 0}%`; }
+      else if (j.status === 'failed') { badgeCls = 'badge-err'; badgeTxt = 'Failed'; }
+      else if (j.publish_status === 'needs_review') { badgeCls = 'badge-warn'; badgeTxt = 'Needs Review'; }
+      else if (j.publish_status === 'published') { badgeCls = 'badge-ok'; badgeTxt = 'Published ✓'; }
+      else if (j.publish_status === 'scheduled_youtube' || j.publish_status === 'scheduled') { badgeCls = 'badge-warn'; badgeTxt = 'Scheduled'; }
+
+      const progBar = j.status === 'running'
+        ? `<div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-violet-500 transition-all" style="width:${j.progress || 0}%"></div></div>`
+        : '';
+      const ytBtn = j.youtube_url
+        ? `<a href="${j.youtube_url}" target="_blank" rel="noopener" class="btn-secondary text-[11px] py-1 text-center">YouTube ↗</a>`
+        : '';
+      const openLabel = (j.status === 'running' || j.status === 'queued') ? 'Watch Live' : (j.publish_status === 'needs_review' ? 'Review & Post' : 'Open Details');
+
+      return `
       <div class="p-3 rounded-xl bg-white/5 border border-white/10 flex flex-col gap-2">
-        <div class="aspect-[9/16] max-h-60 w-full rounded-lg overflow-hidden bg-black/50 flex items-center justify-center">
-          ${j.thumbnail_url ? `<img src="${j.thumbnail_url}" class="w-full h-full object-cover" />` : `<span class="text-xs text-slate-500">${j.status}</span>`}
+        <div class="aspect-[9/16] max-h-52 w-full rounded-lg overflow-hidden bg-black/50 flex items-center justify-center">
+          ${j.thumbnail_url ? `<img src="${j.thumbnail_url}" class="w-full h-full object-cover" />` : `<span class="text-xs text-slate-400 px-2 text-center">${j.status === 'running' ? (j.message || 'Processing...') : (j.youtube_url ? 'Uploaded & auto-deleted locally ✓' : j.status)}</span>`}
         </div>
         <div class="font-semibold text-xs truncate">${j.metadata?.title || j.topic}</div>
+        <div class="text-[10px] text-slate-400 truncate">${j.channel_name || ''} • ${j.target_duration || 0}s</div>
+        ${progBar}
         <div class="flex items-center justify-between text-[11px] text-slate-400">
-          <span>${j.target_duration}s (${j.clip_count} clips)</span>
-          <span class="badge ${j.publish_status.startsWith('published') ? 'badge-ok' : 'badge-violet'}">${j.publish_status}</span>
+          <span class="badge ${badgeCls}">${badgeTxt}</span>
+          <span>${(j.updated_at || '').slice(0, 16).replace('T', ' ')}</span>
         </div>
-        <button class="btn-secondary text-xs w-full" onclick="openJobInStudio('${j.id}')">Open in Studio</button>
-      </div>`
-    )
+        <div class="flex gap-1.5">
+          <button class="btn-secondary text-xs flex-1" onclick="openJobInStudio('${j.id}')">${openLabel}</button>
+          ${ytBtn}
+        </div>
+      </div>`;
+    })
     .join('');
+
+  clearTimeout(window._libTimer);
 }
 
 window.openJobInStudio = async (jobId) => {
   const job = await api(`/api/jobs/${jobId}`);
   switchTab('studio');
   renderJobWorkspace(job);
+  if (job.status === 'running' || job.status === 'queued') pollJob(job.id);
 };
 
 window.cancelJobSchedule = async (jobId) => {
@@ -445,9 +598,25 @@ function bindEvents() {
       : 'Select 1 clip, or multiple ≤10s clips to stitch into 1 cohesive Short.';
   };
 
+  $('up-auto-publish').onchange = (e) => {
+    $('up-auto-opts').classList.toggle('hidden', !e.target.checked);
+    $('btn-upload-analyze').textContent = e.target.checked
+      ? '⚡ Stitch, Analyze & Post Directly to YouTube'
+      : '✨ Stitch, Analyze with Gemini 4 Hydrogen & Optimize';
+  };
+
   $('btn-upload-analyze').onclick = async () => {
     const files = $('up-clips').files;
-    if (!files || !files.length) return toast('Please select at least one video clip.');
+    if (!files || !files.length) return toast('Please select at least one video clip.', 'warn');
+
+    if ($('up-auto-publish')?.checked) {
+      const ok = await confirmYouTubePost(
+        $('channel-select').value,
+        `AUTO-PUBLISH (${$('up-auto-privacy')?.value || 'public'}) after AI analysis`,
+        $('up-hint').value.trim() || `${files.length} clip(s)`
+      );
+      if (!ok) return toast('Cancelled — nothing was uploaded.', 'warn');
+    }
 
     $('btn-upload-analyze').disabled = true;
     $('btn-upload-analyze').textContent = '⏳ Uploading, Stitching & Analyzing...';
@@ -462,6 +631,9 @@ function bindEvents() {
       fd.append('user_hint', $('up-hint').value.trim());
       fd.append('aesthetic_id', $('up-aesthetic-select').value);
       fd.append('transition_id', $('up-transition-select').value);
+      fd.append('auto_publish', $('up-auto-publish')?.checked ? 'true' : 'false');
+      fd.append('privacy_status', $('up-auto-privacy')?.value || 'public');
+      fd.append('contains_synthetic_media', $('up-auto-ai')?.value || 'yes');
       const mFile = $('up-music').files?.[0];
       if (mFile) fd.append('music', mFile);
       const tFile = $('up-thumb').files?.[0];
@@ -554,9 +726,15 @@ function bindEvents() {
     let scheduledIso = null;
     if (state.publishMode === 'schedule') {
       const raw = $('pub-datetime').value;
-      if (!raw) return toast('Please choose a publish date & time.');
+      if (!raw) return toast('Please choose a publish date & time.', 'warn');
       scheduledIso = new Date(raw).toISOString();
     }
+    const targetChId = state.activeJob?.channel_id || $('channel-select').value;
+    const actionLabel = state.publishMode === 'schedule'
+      ? `schedule this video (${$('pub-privacy').value})`
+      : `publish this video (${$('pub-privacy').value})`;
+    const ok = await confirmYouTubePost(targetChId, actionLabel, meta.title);
+    if (!ok) return toast('Cancelled — nothing was posted.', 'warn');
     try {
       const updated = await api(`/api/jobs/${state.activeJobId}/publish`, {
         method: 'POST',
@@ -618,6 +796,18 @@ function bindEvents() {
   };
 
   $('btn-refresh-schedule').onclick = loadSchedule;
+  if ($('btn-clear-queue')) {
+    $('btn-clear-queue').onclick = async () => {
+      try {
+        await api('/api/tasks', { method: 'DELETE' });
+        toast('Cleared entire queue & freed memory.', 'warn');
+        loadSchedule();
+        updateScheduleBadge();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+  }
   $('btn-refresh-library').onclick = loadLibrary;
   $('pill-youtube-select').onchange = (e) => {
     window.activateChannel(e.target.value);
@@ -761,8 +951,6 @@ function bindEvents() {
   $('btn-bp-analyze').onclick = async () => {
     if (!state.selectedPublic) return toast('Select a Public Short first.');
     const v = state.selectedPublic;
-    $('btn-bp-analyze').disabled = true;
-    $('btn-bp-analyze').textContent = '⏳ Auditing & Scoring Prev vs. Now...';
     try {
       const fd = new FormData();
       fd.append('video_id', v.video_id);
@@ -775,39 +963,25 @@ function bindEvents() {
       fd.append('comments', String(v.comments || 0));
       fd.append('user_hint', $('bp-hint').value.trim());
 
-      const data = await api('/api/youtube/public/analyze', { method: 'POST', body: fd });
-      const prev = data.prev_viral_score ?? 0;
-      const now = data.new_viral_score ?? 0;
-      const delta = data.score_delta ?? (now - prev);
-
-      $('bp-score-card').classList.remove('hidden');
-      $('bp-prev-score').textContent = `${prev}%`;
-      $('bp-prev-bar').style.width = `${prev}%`;
-      $('bp-new-score').textContent = `${now}%`;
-      $('bp-new-bar').style.width = `${now}%`;
-      $('bp-score-delta').textContent = `${delta >= 0 ? '+' : ''}${delta} pts boost`;
-      $('bp-prev-issues').innerHTML = (data.prev_issues || []).map((i) => `<li>${i}</li>`).join('');
-      $('bp-improvements').innerHTML = (data.improvements || []).map((i) => `<li>${i}</li>`).join('');
-
-      const m = data.metadata || {};
-      $('bp-title').value = m.title || '';
-      $('bp-title-count').textContent = `${(m.title || '').length}/60`;
-      $('bp-description').value = m.description || '';
-      $('bp-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
-      $('bp-tags').value = (m.tags || []).join(', ');
-      $('bp-pinned').value = m.pinned_comment || '';
-      toast(data.warning ? `Audit ready (fallback: ${data.warning.slice(0, 70)})` : `Viral score boosted: ${prev}% → ${now}%!`);
+      // Non-blocking: queues in background 1-at-a-time FIFO worker & returns immediately
+      await api('/api/youtube/public/analyze-async', { method: 'POST', body: fd });
+      updateScheduleBadge();
+      toast('Audit queued in background! Check 🔔 Task Queue when ready.');
     } catch (err) {
       toast(err.message);
-    } finally {
-      $('btn-bp-analyze').disabled = false;
-      $('btn-bp-analyze').textContent = '🔍 Audit & Compare Viral Score (Prev vs. Now)';
     }
   };
 
   $('btn-bp-update').onclick = async () => {
-    if (!state.selectedPublic) return toast('Select a Public Short first.');
+    if (!state.selectedPublic) return toast('Select a Public Short first.', 'warn');
     const v = state.selectedPublic;
+    const targetChId = $('bp-channel-select').value;
+    const ok = await confirmYouTubePost(
+      targetChId,
+      'update this LIVE Public Short',
+      $('bp-title').value.trim() || v.title
+    );
+    if (!ok) return toast('Cancelled — live Short was not changed.', 'warn');
     $('btn-bp-update').disabled = true;
     $('btn-bp-update').textContent = '⏳ Updating Live Short on YouTube...';
     try {
@@ -850,8 +1024,6 @@ function bindEvents() {
   $('btn-ul-analyze').onclick = async () => {
     if (!state.selectedUnlisted) return toast('Select a Short first.');
     const v = state.selectedUnlisted;
-    $('btn-ul-analyze').disabled = true;
-    $('btn-ul-analyze').textContent = '⏳ Analyzing & Generating Viral SEO...';
     try {
       const fd = new FormData();
       fd.append('video_id', v.video_id);
@@ -862,39 +1034,32 @@ function bindEvents() {
       const vf = $('ul-video-file').files?.[0];
       if (vf) fd.append('video_file', vf);
 
-      const data = await api('/api/youtube/unlisted/analyze', { method: 'POST', body: fd });
-      const m = data.metadata || {};
-      $('ul-title').value = m.title || '';
-      $('ul-title-count').textContent = `${(m.title || '').length}/60`;
-      $('ul-description').value = m.description || '';
-      $('ul-hashtags').value = (m.hashtags || []).map((h) => h.toLowerCase()).join(' ');
-      $('ul-tags').value = (m.tags || []).join(', ');
-      $('ul-pinned').value = m.pinned_comment || '';
-      if ($('ul-ig-caption')) $('ul-ig-caption').value = m.instagram_caption || '';
-      if ($('ul-fb-caption')) $('ul-fb-caption').value = m.facebook_caption || '';
-      if (data.research?.viral_probability_score) {
-        $('ul-viral-score').textContent = `Viral: ${data.research.viral_probability_score}%`;
-        $('ul-viral-score').classList.remove('hidden');
-      }
-      toast(data.warning ? `SEO ready (fallback: ${data.warning.slice(0, 80)})` : 'Viral SEO generated!');
+      // Non-blocking: queues in background 1-at-a-time FIFO worker & returns immediately
+      await api('/api/youtube/unlisted/analyze-async', { method: 'POST', body: fd });
+      updateScheduleBadge();
+      toast('Queued in background! Check 🔔 Task Queue when ready.');
     } catch (err) {
       toast(err.message);
-    } finally {
-      $('btn-ul-analyze').disabled = false;
-      $('btn-ul-analyze').textContent = '✨ Analyze & Generate Viral SEO (Free Tier)';
     }
   };
 
   $('btn-ul-update').onclick = async () => {
-    if (!state.selectedUnlisted) return toast('Select a Short first.');
+    if (!state.selectedUnlisted) return toast('Select a Short first.', 'warn');
     const v = state.selectedUnlisted;
     const mode = $('ul-privacy').value;
     let schedIso = '';
     if (mode === 'schedule') {
       const raw = $('ul-datetime').value;
-      if (!raw) return toast('Please choose a publish date & time.');
+      if (!raw) return toast('Please choose a publish date & time.', 'warn');
       schedIso = new Date(raw).toISOString();
     }
+    const targetChId = $('ul-channel-select').value;
+    const ok = await confirmYouTubePost(
+      targetChId,
+      mode === 'schedule' ? 'schedule & update this Short' : `update & set visibility to ${mode.toUpperCase()}`,
+      $('ul-title').value.trim() || v.title
+    );
+    if (!ok) return toast('Cancelled — YouTube video was not changed.', 'warn');
     $('btn-ul-update').disabled = true;
     $('btn-ul-update').textContent = '⏳ Updating on YouTube...';
     try {
@@ -1181,6 +1346,22 @@ async function enterStudio() {
   $('btn-logout').classList.remove('hidden');
   await loadOptions();
   updateScheduleBadge();
+  // Auto-resume any running job (or reload last active job) on page refresh
+  try {
+    const jobs = await api('/api/jobs');
+    const running = jobs.find((j) => j.status === 'running' || j.status === 'queued');
+    if (running) {
+      renderJobWorkspace(running);
+      pollJob(running.id);
+      toast(`Resumed running job: ${running.topic}`);
+    } else {
+      const savedId = localStorage.getItem('veoshorts_active_job');
+      const lastJob = savedId ? jobs.find((j) => j.id === savedId) : null;
+      if (lastJob) {
+        renderJobWorkspace(lastJob);
+      }
+    }
+  } catch (_) {}
   if (new URLSearchParams(window.location.search).get('youtube') === 'connected') {
     toast('YouTube channel connected!');
   }

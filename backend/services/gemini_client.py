@@ -31,52 +31,136 @@ def get_client(api_key: Optional[str] = None) -> genai.Client:
     return genai.Client()
 
 
+def _extract_json(text: str) -> Dict[str, Any]:
+    """Robustly parse JSON from Gemini responses (handles markdown fences & prose)."""
+    s = (text or "").strip()
+    if s.startswith("```"):
+        lines = s.splitlines()
+        if lines[-1].strip().startswith("```"):
+            s = "\n".join(lines[1:-1]).strip()
+        else:
+            s = "\n".join(lines[1:]).strip()
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        start = s.find("{")
+        end = s.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            return json.loads(s[start : end + 1])
+        raise
+
+
+def _fast_json_config(temperature: float, max_output_tokens: int) -> types.GenerateContentConfig:
+    """Build GenerateContentConfig with thinking disabled where supported for 4-8x faster SEO."""
+    cfg_kwargs: Dict[str, Any] = {
+        "response_mime_type": "application/json",
+        "temperature": temperature,
+        "max_output_tokens": max_output_tokens,
+    }
+    try:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    except Exception:
+        pass
+    return types.GenerateContentConfig(**cfg_kwargs)
+
+
+def _acquire_gemini_turn():
+    """Context manager ensuring strictly 1 Gemini interaction runs at a time,
+    followed by automatic memory GC when finished.
+    """
+    from contextlib import contextmanager
+    from .task_queue import gemini_lock
+    from .scheduler import run_memory_gc
+
+    @contextmanager
+    def _cm():
+        with gemini_lock:
+            try:
+                yield
+            finally:
+                run_memory_gc(max_temp_age_seconds=3600)
+
+    return _cm()
+
+
 def generate_json(
     model: str,
     prompt: str,
     api_key: Optional[str] = None,
-    temperature: float = 0.7,
+    temperature: float = 0.8,
     fallback_model: Optional[str] = "gemini-2.5-flash",
-    max_output_tokens: int = 900,
+    max_output_tokens: int = 2048,
 ) -> Dict[str, Any]:
-    """Generate structured JSON fast via `client.models.generate_content` with
-    quick retry on 503 and automatic fallback model so the UI never hangs.
+    """Generate structured JSON FAST via `client.models.generate_content` with
+    strict 1-at-a-time concurrency and automatic post-call memory GC.
     """
-    client = get_client(api_key)
-    models_to_try = [model]
-    if fallback_model and fallback_model != model:
-        models_to_try.append(fallback_model)
+    with _acquire_gemini_turn():
+        client = get_client(api_key)
+        models_to_try = [model]
+        for m in (fallback_model, "gemini-2.5-flash"):
+            if m and m not in models_to_try:
+                models_to_try.append(m)
 
-    last_err: Optional[Exception] = None
-    for current_model in models_to_try:
-        for attempt in range(2):
-            try:
-                response = client.models.generate_content(
-                    model=current_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=temperature,
-                        max_output_tokens=max_output_tokens,
-                    ),
-                )
-                text = (response.text or "").strip()
-                if text.startswith("```"):
-                    lines = text.splitlines()
-                    text = "\n".join(
-                        lines[1:-1] if lines[-1].strip() == "```" else lines[1:]
-                    ).strip()
-                return json.loads(text)
-            except Exception as e:
-                last_err = e
-                if _is_non_retryable(e):
-                    raise
-                if ("503" in str(e) or "UNAVAILABLE" in str(e).upper()) and attempt == 0:
-                    logger.warning(f"Gemini {current_model} 503; quick retry in 0.8s...")
-                    time.sleep(0.8)
-                    continue
-                break
-    raise last_err  # type: ignore[misc]
+        last_err: Optional[Exception] = None
+        for current_model in models_to_try:
+            for attempt in range(2):
+                try:
+                    cfg = _fast_json_config(temperature, max_output_tokens)
+                    try:
+                        response = client.models.generate_content(
+                            model=current_model,
+                            contents=prompt,
+                            config=cfg,
+                        )
+                    except Exception as cfg_err:
+                        # Retry once without thinking_config if this model rejects it
+                        if "thinking" in str(cfg_err).lower():
+                            response = client.models.generate_content(
+                                model=current_model,
+                                contents=prompt,
+                                config=types.GenerateContentConfig(
+                                    response_mime_type="application/json",
+                                    temperature=temperature,
+                                    max_output_tokens=max_output_tokens,
+                                ),
+                            )
+                        else:
+                            raise
+                    return _extract_json(response.text or "")
+                except Exception as e:
+                    last_err = e
+                    logger.warning(f"generate_json failed on {current_model} (attempt {attempt+1}): {e}")
+                    if _is_non_retryable(e):
+                        raise
+                    if ("503" in str(e) or "UNAVAILABLE" in str(e).upper()) and attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                    break
+        raise last_err  # type: ignore[misc]
+
+
+def analyze_youtube_url_json(
+    model: str,
+    youtube_url: str,
+    prompt: str,
+    api_key: Optional[str] = None,
+    temperature: float = 0.8,
+    max_output_tokens: int = 2048,
+) -> Dict[str, Any]:
+    """Directly analyze a PUBLIC YouTube video URL with Gemini (1-at-a-time + auto GC)."""
+    with _acquire_gemini_turn():
+        client = get_client(api_key)
+        video_part = types.Part.from_uri(file_uri=youtube_url, mime_type="video/*")
+        response = client.models.generate_content(
+            model=model,
+            contents=[video_part, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+            ),
+        )
+        return _extract_json(response.text or "")
 
 
 def analyze_video_json(
@@ -90,56 +174,51 @@ def analyze_video_json(
     (Free Tier multimodal input -> JSON text output), and ALWAYS delete the
     remote file afterwards so nothing is stored.
     """
-    client = get_client(api_key)
-    uploaded = None
-    try:
-        uploaded = client.files.upload(file=str(video_path))
-        # Wait for Gemini to finish processing video frames (faster polling)
-        for _ in range(45):
-            state = str(getattr(uploaded, "state", "") or "").upper()
-            if "ACTIVE" in state:
-                break
-            if "FAILED" in state:
-                raise RuntimeError(f"Gemini video processing failed: {state}")
-            time.sleep(1.2)
-            uploaded = client.files.get(name=uploaded.name)
-        else:
-            raise TimeoutError("Gemini video processing timed out.")
+    with _acquire_gemini_turn():
+        client = get_client(api_key)
+        uploaded = None
+        try:
+            uploaded = client.files.upload(file=str(video_path))
+            # Wait for Gemini to finish processing video frames (faster polling)
+            for _ in range(45):
+                state = str(getattr(uploaded, "state", "") or "").upper()
+                if "ACTIVE" in state:
+                    break
+                if "FAILED" in state:
+                    raise RuntimeError(f"Gemini video processing failed: {state}")
+                time.sleep(1.2)
+                uploaded = client.files.get(name=uploaded.name)
+            else:
+                raise TimeoutError("Gemini video processing timed out.")
 
-        last_err: Optional[Exception] = None
-        for attempt in range(2):
-            try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=[uploaded, prompt],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=temperature,
-                        max_output_tokens=1100,
-                    ),
-                )
-                text = (response.text or "").strip()
-                if text.startswith("```"):
-                    lines = text.splitlines()
-                    text = "\n".join(
-                        lines[1:-1] if lines[-1].strip() == "```" else lines[1:]
-                    ).strip()
-                return json.loads(text)
-            except Exception as e:
-                last_err = e
-                if _is_non_retryable(e) or attempt == 1:
+            last_err: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=[uploaded, prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=temperature,
+                            max_output_tokens=4096,
+                        ),
+                    )
+                    return _extract_json(response.text or "")
+                except Exception as e:
+                    last_err = e
+                    if _is_non_retryable(e) or attempt == 1:
+                        raise
+                    if "503" in str(e) or "UNAVAILABLE" in str(e).upper():
+                        time.sleep(0.8)
+                        continue
                     raise
-                if "503" in str(e) or "UNAVAILABLE" in str(e).upper():
-                    time.sleep(0.8)
-                    continue
-                raise
-        raise last_err  # type: ignore[misc]
-    finally:
-        if uploaded is not None and getattr(uploaded, "name", None):
-            try:
-                client.files.delete(name=uploaded.name)
-            except Exception as e:
-                logger.debug(f"Could not delete temp Gemini file {uploaded.name}: {e}")
+            raise last_err  # type: ignore[misc]
+        finally:
+            if uploaded is not None and getattr(uploaded, "name", None):
+                try:
+                    client.files.delete(name=uploaded.name)
+                except Exception as e:
+                    logger.debug(f"Could not delete temp Gemini file {uploaded.name}: {e}")
 
 
 def generate_image_bytes(

@@ -85,6 +85,21 @@ def init_db() -> None:
                 meta_access_token TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ai_tasks (
+                id TEXT PRIMARY KEY,
+                task_type TEXT NOT NULL,
+                channel_id TEXT NOT NULL DEFAULT '',
+                channel_name TEXT NOT NULL DEFAULT '',
+                target_video_id TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'queued',
+                message TEXT NOT NULL DEFAULT 'Queued...',
+                error TEXT,
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         conn.commit()
@@ -410,6 +425,95 @@ def delete_db_channel(channel_id: str) -> bool:
     conn = get_conn()
     try:
         cur = conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _task_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    raw = d.pop("result_json", None)
+    d["result"] = json.loads(raw) if raw else None
+    return d
+
+
+def create_ai_task(data: Dict[str, Any]) -> Dict[str, Any]:
+    now = _utc_now()
+    conn = get_conn()
+    try:
+        conn.execute(
+            """
+            INSERT INTO ai_tasks (
+                id, task_type, channel_id, channel_name, target_video_id,
+                title, status, message, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data["id"],
+                data["task_type"],
+                data.get("channel_id", ""),
+                data.get("channel_name", ""),
+                data.get("target_video_id", ""),
+                data.get("title", "AI Task"),
+                "queued",
+                data.get("message", "Queued — waiting for current task to finish..."),
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_ai_task(data["id"]) or {}
+
+
+def update_ai_task(task_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_ai_task(task_id)
+    fields["updated_at"] = _utc_now()
+    if "result_json" in fields and not isinstance(fields["result_json"], (str, type(None))):
+        fields["result_json"] = json.dumps(fields["result_json"])
+    sets = [f"{k} = ?" for k in fields]
+    params = list(fields.values()) + [task_id]
+    conn = get_conn()
+    try:
+        conn.execute(f"UPDATE ai_tasks SET {', '.join(sets)} WHERE id = ?", params)
+        conn.commit()
+    finally:
+        conn.close()
+    return get_ai_task(task_id)
+
+
+def get_ai_task(task_id: str) -> Optional[Dict[str, Any]]:
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM ai_tasks WHERE id = ?", (task_id,)).fetchone()
+        return _task_row_to_dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_active_ai_tasks() -> List[Dict[str, Any]]:
+    """Return all notification-worthy AI tasks (queued, running, needs_action, failed)."""
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM ai_tasks
+            WHERE status IN ('queued', 'running', 'needs_action', 'failed')
+            ORDER BY updated_at DESC
+            """
+        ).fetchall()
+        return [_task_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def delete_ai_task(task_id: str) -> bool:
+    conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM ai_tasks WHERE id = ?", (task_id,))
         conn.commit()
         return cur.rowcount > 0
     finally:

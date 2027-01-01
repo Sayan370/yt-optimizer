@@ -229,6 +229,9 @@ def run_generation_pipeline(job_id: str, req: GenerateRequest) -> None:
             error=str(e),
             message=f"Generation failed: {e}",
         )
+    finally:
+        from .scheduler import run_memory_gc
+        run_memory_gc(max_temp_age_seconds=3600)
 
 
 def run_upload_pipeline(
@@ -244,6 +247,9 @@ def run_upload_pipeline(
     music_path: str = "",
     music_volume: float = 0.25,
     custom_thumbnail_path: str = "",
+    auto_publish: bool = False,
+    privacy_status: str = "public",
+    contains_synthetic_media: bool = True,
 ) -> None:
     """Free-tier friendly workflow for clips generated in Gemini / Flow web app:
     1. Stitch uploaded clips seamlessly with FFmpeg (+ optional music track)
@@ -370,20 +376,68 @@ def run_upload_pipeline(
                     video_path=final_path,
                 )
 
-        note = (
-            "Ready! Local video will be auto-deleted right after live YouTube upload."
-            if not analyzer.last_error
-            else f"Ready (SEO heuristic used: {analyzer.last_error[:120]}). Auto-deletes after live upload."
-        )
-        db.update_job(
-            job_id,
-            status="completed",
-            stage="done",
-            progress=100,
-            thumbnail_path=thumb_path,
-            thumbnail_url=thumb_url,
-            message=note,
-        )
+        if auto_publish:
+            from .video_stitcher import cleanup_job_media
+            from .youtube_publisher import YouTubePublisher
+
+            db.update_job(
+                job_id,
+                stage="publishing",
+                progress=97,
+                publish_status="publishing",
+                message="Auto-publishing directly to YouTube...",
+            )
+            final_meta = apply_channel_seo_defaults(metadata.model_dump(), channel)
+            publisher = YouTubePublisher(channel_id=channel_id)
+            if not publisher.is_connected() and YouTubePublisher().is_connected():
+                publisher = YouTubePublisher()
+            res = publisher.publish_short(
+                video_path=final_path,
+                title=final_meta.get("title", user_hint or channel.name),
+                description=final_meta.get("description", ""),
+                tags=final_meta.get("tags", []),
+                hashtags=final_meta.get("hashtags", ["#shorts"]),
+                category_id=channel.youtube_category_id,
+                privacy_status=privacy_status,
+                thumbnail_path=thumb_path,
+                pinned_comment=final_meta.get("pinned_comment"),
+                contains_synthetic_media=contains_synthetic_media,
+            )
+            cleaned_note = ""
+            if not res["simulated"]:
+                job_now = db.get_job(job_id) or {"id": job_id, "video_path": final_path, "thumbnail_path": thumb_path}
+                removed = cleanup_job_media(job_now)
+                cleaned_note = f" (Auto-deleted {removed} local file(s).)"
+            db.update_job(
+                job_id,
+                status="completed",
+                stage="done",
+                progress=100,
+                publish_status="published" if not res["simulated"] else "published_sim",
+                privacy_status=privacy_status,
+                video_path=None if not res["simulated"] else final_path,
+                video_url=None if not res["simulated"] else final_url,
+                thumbnail_path=None if not res["simulated"] else thumb_path,
+                youtube_video_id=res.get("video_id"),
+                youtube_url=res.get("youtube_url"),
+                message=f"Auto-published! {res['message']}{cleaned_note}",
+            )
+        else:
+            note = (
+                "Needs Review: review SEO & click Publish (auto-deletes after live upload)."
+                if not analyzer.last_error
+                else f"Needs Review (SEO fallback: {analyzer.last_error[:110]})."
+            )
+            db.update_job(
+                job_id,
+                status="completed",
+                stage="done",
+                progress=100,
+                publish_status="needs_review",
+                thumbnail_path=thumb_path,
+                thumbnail_url=thumb_url,
+                message=note,
+            )
     except Exception as e:
         logger.exception(f"Upload pipeline failed for job {job_id}: {e}")
         db.update_job(
@@ -393,3 +447,6 @@ def run_upload_pipeline(
             error=str(e),
             message=f"Processing failed: {e}",
         )
+    finally:
+        from .scheduler import run_memory_gc
+        run_memory_gc(max_temp_age_seconds=3600)

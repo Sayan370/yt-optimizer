@@ -1,5 +1,9 @@
 """FastAPI server for Yt Optimizer."""
+import logging
 import uuid
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -21,7 +25,7 @@ from .config import (
     VISUAL_AESTHETICS,
     YOUTUBE_CLIENT_SECRET_PATH,
 )
-from .models.channel import CHANNEL_PRESETS, apply_channel_seo_defaults, get_all_channels, resolve_channel
+from .models.channel import CHANNEL_PRESETS, apply_channel_seo_defaults, build_channel_instructions, get_all_channels, resolve_channel
 from .models.schemas import (
     GenerateRequest,
     PublishRequest,
@@ -39,6 +43,7 @@ from .services.auth import (
 )
 from .services.pipeline import get_effective_settings, run_generation_pipeline, run_upload_pipeline
 from .services.scheduler import cancel_local_publish, get_scheduler, schedule_local_publish
+from .services.task_queue import cancel_item, clear_queue, enqueue_ai_task, enqueue_job, ensure_worker_started, get_queue_status, is_cancelled
 from .services.storyboard_agent import plan_clip_durations
 from .services.video_stitcher import cleanup_job_media, has_ffmpeg
 from .services.youtube_publisher import YouTubePublisher
@@ -49,6 +54,7 @@ async def lifespan(app: FastAPI):
     db.init_db()
     ensure_env_admin()
     get_scheduler()
+    ensure_worker_started()
     yield
 
 
@@ -213,8 +219,8 @@ def start_generation(req: GenerateRequest, background_tasks: BackgroundTasks):
             "transition_id": req.transition_id,
         }
     )
-    background_tasks.add_task(run_generation_pipeline, job_id, req)
-    return job
+    pos = enqueue_job(job_id, run_generation_pipeline, job_id, req)
+    return db.get_job(job_id) or job
 
 
 @app.post("/api/upload-and-analyze")
@@ -229,6 +235,9 @@ async def upload_and_analyze(
     aesthetic_id: str = Form("hyper_real"),
     transition_id: str = Form("fade"),
     music_volume: float = Form(0.25),
+    auto_publish: bool = Form(False),
+    privacy_status: str = Form("public"),
+    contains_synthetic_media: str = Form("yes"),
     music: Optional[UploadFile] = File(None),
     thumbnail: Optional[UploadFile] = File(None),
 ):
@@ -282,7 +291,9 @@ async def upload_and_analyze(
             "transition_id": transition_id,
         }
     )
-    background_tasks.add_task(
+    is_ai_content = str(contains_synthetic_media).strip().lower() in ("yes", "true", "1")
+    enqueue_job(
+        job_id,
         run_upload_pipeline,
         job_id,
         saved_clips,
@@ -296,8 +307,11 @@ async def upload_and_analyze(
         music_path,
         music_volume,
         thumb_path,
+        auto_publish,
+        privacy_status,
+        is_ai_content,
     )
-    return job
+    return db.get_job(job_id) or job
 
 
 @app.get("/api/jobs")
@@ -456,6 +470,195 @@ def cancel_schedule(job_id: str):
         scheduled_at=None,
         message="Schedule cancelled. Returned to draft.",
     )
+
+
+@app.get("/api/tasks")
+def list_tasks():
+    """Return active AI task notifications (queued, running, needs_action, failed)."""
+    return {"tasks": db.list_active_ai_tasks(), "queue": get_queue_status()}
+
+
+@app.delete("/api/tasks")
+def clear_all_tasks():
+    """Stop active task, drain waiting queue, delete all notifications, and free memory."""
+    return clear_queue()
+
+
+@app.delete("/api/tasks/{task_id}")
+def dismiss_task(task_id: str):
+    """Stop (if running/queued) and delete a notification task."""
+    cancel_item(task_id)
+    return {"deleted": True}
+
+
+@app.post("/api/youtube/unlisted/analyze-async")
+async def analyze_unlisted_short_async(
+    video_id: str = Form(...),
+    channel_id: str = Form("devotional_myth"),
+    current_title: str = Form(""),
+    current_description: str = Form(""),
+    user_hint: str = Form(""),
+    video_file: Optional[UploadFile] = File(None),
+):
+    """Queue Unlisted Short AI SEO analysis in the background FIFO queue (returns immediately)."""
+    ch = resolve_channel(channel_id)
+    task_id = f"task_{uuid.uuid4().hex[:10]}"
+    temp_path = ""
+    if video_file and video_file.filename:
+        ext = video_file.filename.rsplit(".", 1)[-1].lower()
+        if ext not in ("mp4", "mov", "webm", "mkv"):
+            ext = "mp4"
+        dest = CLIPS_DIR / f"tmp_unlisted_{task_id}.{ext}"
+        dest.write_bytes(await video_file.read())
+        temp_path = str(dest)
+
+    task = db.create_ai_task(
+        {
+            "id": task_id,
+            "task_type": "unlisted_analyze",
+            "channel_id": channel_id,
+            "channel_name": ch.name,
+            "target_video_id": video_id,
+            "title": current_title or user_hint or f"Unlisted Short {video_id}",
+            "message": "Queued — running AI SEO in background...",
+        }
+    )
+
+    def _run_unlisted():
+        from .services.video_analyzer_seo import VideoAnalyzerSeoAgent
+        from .services.gemini_client import generate_json
+
+        try:
+            cfg = get_effective_settings()
+            api_key = cfg["api_key"] or None
+            text_model = cfg["text_model"]
+            if temp_path and Path(temp_path).exists():
+                analyzer = VideoAnalyzerSeoAgent(api_key=api_key, model_name=text_model)
+                research, metadata, extras = analyzer.analyze_video(
+                    video_path=temp_path,
+                    channel=ch,
+                    user_hint=user_hint or current_title,
+                    duration_seconds=30,
+                )
+                result = {
+                    "video_id": video_id,
+                    "channel_id": channel_id,
+                    "analysis_mode": "video_frames",
+                    "warning": analyzer.last_error,
+                    "research": research.model_dump(),
+                    "metadata": apply_channel_seo_defaults(metadata.model_dump(), ch),
+                    "visual_analysis": extras.get("visual_analysis", {}),
+                }
+            else:
+                has_meta = bool(ch.meta_access_token and (ch.ig_account_id or ch.fb_page_id))
+                meta_extra = (
+                    "Also generate `instagram_caption` and `facebook_caption` inside `metadata`.\n"
+                    if has_meta else ""
+                )
+                prompt = (
+                    "You are an elite YouTube Shorts Growth Strategist & SEO Expert. Write at the SAME high quality as the Gemini app.\n"
+                    f"{build_channel_instructions(ch)}\n"
+                    f"Existing title: {current_title}\n"
+                    f"Existing description: {current_description[:350]}\n"
+                    f"Creator note: {user_hint}\n{meta_extra}"
+                    "NEVER copy the raw topic as the title or squash sentences into giant hashtags.\n"
+                    "Return ONLY valid JSON:\n"
+                    '{"research":{"niche_analysis":"1 crisp sentence","viral_probability_score":94,'
+                    '"recommended_posting_windows":["06:30","12:00","19:00"]},'
+                    '"metadata":{"title":"38-58 char hook + 1-2 emojis","description":"hook + story + CTA + lowercase hashtags",'
+                    '"tags":["15-20 real searchable tags"],"hashtags":["#shorts","#viral","#trending"],'
+                    '"pinned_comment":"reply trigger","instagram_caption":"...","facebook_caption":"..."}}'
+                )
+                data = generate_json(model=text_model, prompt=prompt, api_key=api_key, temperature=0.8, max_output_tokens=2048)
+                meta = apply_channel_seo_defaults(data.get("metadata", {}), ch)
+                meta["title"] = str(meta.get("title", "")).strip()[:100]
+                result = {
+                    "video_id": video_id,
+                    "channel_id": channel_id,
+                    "analysis_mode": "gemini_seo",
+                    "warning": None,
+                    "research": data.get("research", {}),
+                    "metadata": meta,
+                }
+            if is_cancelled(task_id):
+                db.delete_ai_task(task_id)
+                return
+            db.update_ai_task(
+                task_id,
+                status="needs_action",
+                message="Completed — click to review & update on YouTube.",
+                result_json=result,
+            )
+        except Exception as e:
+            db.update_ai_task(task_id, status="failed", error=str(e), message=f"Failed: {str(e)[:180]}")
+        finally:
+            if temp_path and Path(temp_path).exists():
+                try:
+                    Path(temp_path).unlink()
+                except Exception:
+                    pass
+
+    enqueue_ai_task(task_id, _run_unlisted)
+    return db.get_ai_task(task_id) or task
+
+
+@app.post("/api/youtube/public/analyze-async")
+def analyze_public_short_async(
+    video_id: str = Form(...),
+    channel_id: str = Form("devotional_myth"),
+    current_title: str = Form(""),
+    current_description: str = Form(""),
+    current_tags: str = Form(""),
+    views: int = Form(0),
+    likes: int = Form(0),
+    comments: int = Form(0),
+    user_hint: str = Form(""),
+):
+    """Queue Public Short audit & Viral Score comparison in the background FIFO queue."""
+    ch = resolve_channel(channel_id)
+    task_id = f"task_{uuid.uuid4().hex[:10]}"
+    task = db.create_ai_task(
+        {
+            "id": task_id,
+            "task_type": "public_analyze",
+            "channel_id": channel_id,
+            "channel_name": ch.name,
+            "target_video_id": video_id,
+            "title": current_title or user_hint or f"Public Short {video_id}",
+            "message": "Queued — auditing live Short in background...",
+        }
+    )
+
+    def _run_public():
+        try:
+            res = analyze_public_short(
+                video_id=video_id,
+                channel_id=channel_id,
+                current_title=current_title,
+                current_description=current_description,
+                current_tags=current_tags,
+                views=views,
+                likes=likes,
+                comments=comments,
+                user_hint=user_hint,
+            )
+            res["channel_id"] = channel_id
+            prev_s = res.get("prev_viral_score", 0)
+            new_s = res.get("new_viral_score", 0)
+            if is_cancelled(task_id):
+                db.delete_ai_task(task_id)
+                return
+            db.update_ai_task(
+                task_id,
+                status="needs_action",
+                message=f"Ready ({prev_s}% → {new_s}%) — click to apply upgrade.",
+                result_json=res,
+            )
+        except Exception as e:
+            db.update_ai_task(task_id, status="failed", error=str(e), message=f"Failed: {str(e)[:180]}")
+
+    enqueue_ai_task(task_id, _run_public)
+    return db.get_ai_task(task_id) or task
 
 
 @app.get("/api/schedule")
@@ -640,7 +843,7 @@ def analyze_public_short(
     """Audit an existing Public Short's SEO, score PREVIOUS vs NEW viral potential,
     and generate upgraded metadata to boost reach.
     """
-    from .services.gemini_client import generate_json
+    from .services.gemini_client import analyze_youtube_url_json, generate_json
 
     cfg = get_effective_settings()
     api_key = cfg["api_key"] or None
@@ -670,51 +873,67 @@ def analyze_public_short(
     baseline = min(baseline, 82)
 
     niche_extra = ""
-    if channel.id == "devotional_myth":
+    if "devotion" in channel.niche.lower() or "spirit" in channel.niche.lower() or "god" in channel.niche.lower():
         niche_extra = (
-            "Weave in relevant English + devotional/Hindi search terms when fitting "
-            "(mahadev, har har mahadev, sanatan, darshan, sacred temple, mythology) "
-            "and make pinned_comment a heartfelt chant/question that sparks instant replies.\n"
+            "Include natural English + Hindi/devotional search terms when relevant "
+            "(e.g. mahadev, har har mahadev, sanatan dharma, darshan, sacred temple, mythology), "
+            "and write a heartfelt chant/question pinned_comment that drives instant replies.\n"
         )
 
     warning = None
+    analysis_mode = "heuristic"
     if api_key and len(api_key) > 10:
         try:
             prompt = (
-                f"You are the #1 YouTube Shorts Growth Auditor & SEO Strategist.\n"
-                f"Audit this EXISTING PUBLIC Short and upgrade its metadata to boost viral reach.\n"
-                f"Channel: {channel.name} | Niche: {channel.niche} | Tone: {channel.tone}\n"
-                f"Channel Mandatory Keywords: {', '.join(channel.keywords)}\n"
-                f"Channel Default Lowercase Hashtags: {' '.join(channel.default_hashtags)}\n"
-                f"Channel Description Style/Footer: {channel.default_description[:200]}\n"
+                "You are an elite YouTube Shorts Growth Strategist & SEO Expert. Write at the SAME high quality as the Gemini app.\n"
+                f"Audit this EXISTING PUBLIC YouTube Short and craft genuinely VIRAL, high-CTR, search-optimized metadata.\n"
+                f"{build_channel_instructions(channel)}\n"
                 f"Current Stats: {views} views, {likes} likes, {comments} comments\n"
                 f"Current Title: {current_title}\n"
-                f"Current Description: {current_description[:350]}\n"
+                f"Current Description: {current_description[:400]}\n"
                 f"Current Tags ({tag_count}): {current_tags[:300]}\n"
                 f"Creator note: {user_hint}\n"
                 f"{niche_extra}"
-                "Score BOTH the current metadata (`prev_viral_score`, 25-82) and your upgraded version "
-                "(`new_viral_score`, 85-98). Be honest and specific.\n"
-                "Rules for upgraded metadata:\n"
-                "- title: 35-58 chars, emotional hook + curiosity + 1-2 emojis\n"
-                "- description: hook line, keyword-rich value, save/subscribe CTA, lowercase hashtags\n"
-                "- tags: 15-18 broad + mid-tail + long-tail searchable tags\n"
-                "- hashtags: 6-8 STRICTLY LOWERCASE hashtags (include #shorts, #viral, #trending)\n"
-                "- pinned_comment: high-velocity reply trigger\n"
-                "Return JSON ONLY:\n"
+                "STRICT QUALITY RULES:\n"
+                "- NEVER copy the creator's topic sentence verbatim as the title.\n"
+                "- title: Creative, scroll-stopping, emotional/curiosity hook (38-58 chars) with 1-2 relevant emojis.\n"
+                "- description: Line 1 = strong hook (visible before 'more'). Lines 2-3 = engaging story/meaning with naturally woven keywords. Line 4 = save/share/subscribe CTA. End with clean lowercase hashtags.\n"
+                "- tags: 15-20 REAL, high-volume searchable YouTube tags (mix of short-tail, mid-tail & long-tail phrases people actually type on YouTube). Do NOT combine a whole sentence into one tag.\n"
+                "- hashtags: 6-10 REAL, natural, STRICTLY LOWERCASE hashtags (include #shorts, #viral, #trending + short searchable niche/topic tags). NEVER smash multiple words from the prompt into a giant hashtag.\n"
+                "- pinned_comment: Short, irresistible question or chant triggering immediate comments.\n"
+                "- Score honestly: `prev_viral_score` (25-82) and `new_viral_score` (85-98).\n"
+                "Return ONLY valid JSON matching:\n"
                 '{"prev_viral_score":52,"new_viral_score":94,'
-                '"prev_issues":["issue 1","issue 2","issue 3"],'
-                '"improvements":["upgrade 1","upgrade 2","upgrade 3"],'
+                '"prev_issues":["specific issue 1","specific issue 2","specific issue 3"],'
+                '"improvements":["specific upgrade 1","specific upgrade 2","specific upgrade 3"],'
                 '"metadata":{"title":"...","description":"...","tags":["..."],'
                 '"hashtags":["#shorts","#viral","#trending"],"pinned_comment":"..."}}'
             )
-            data = generate_json(
-                model=text_model,
-                prompt=prompt,
-                api_key=api_key,
-                temperature=0.68,
-                max_output_tokens=850,
-            )
+
+            # 1. Watch the LIVE Public YouTube video directly via URL (zero local upload!)
+            data = None
+            yt_url = f"https://www.youtube.com/watch?v={video_id}"
+            try:
+                data = analyze_youtube_url_json(
+                    model=text_model,
+                    youtube_url=yt_url,
+                    prompt=prompt,
+                    api_key=api_key,
+                    temperature=0.8,
+                    max_output_tokens=2048,
+                )
+                analysis_mode = "youtube_url"
+            except Exception as url_err:
+                logger.info(f"Direct YouTube URL watch unavailable ({url_err}); running fast Gemini SEO.")
+                data = generate_json(
+                    model=text_model,
+                    prompt=prompt,
+                    api_key=api_key,
+                    temperature=0.8,
+                    max_output_tokens=2048,
+                )
+                analysis_mode = "gemini_seo"
+
             prev_score = int(data.get("prev_viral_score") or baseline)
             new_score = int(data.get("new_viral_score") or max(prev_score + 20, 92))
             prev_score = max(15, min(prev_score, 88))
@@ -725,6 +944,7 @@ def analyze_public_short(
 
             return {
                 "video_id": video_id,
+                "analysis_mode": analysis_mode,
                 "warning": None,
                 "prev_viral_score": prev_score,
                 "new_viral_score": new_score,
@@ -735,6 +955,7 @@ def analyze_public_short(
             }
         except Exception as e:
             warning = str(e)
+            logger.warning(f"Public Short Gemini analysis failed: {e}")
     else:
         warning = "No GEMINI_API_KEY configured."
 
@@ -805,7 +1026,7 @@ async def analyze_unlisted_short(
     If an optional local MP4 is supplied, `gemini-4-hydrogen` watches the real frames
     and immediately deletes the temporary file afterwards (nothing is stored).
     """
-    from .services.gemini_client import generate_json
+    from .services.gemini_client import analyze_youtube_url_json, generate_json
     from .services.video_analyzer_seo import VideoAnalyzerSeoAgent
 
     cfg = get_effective_settings()
@@ -858,23 +1079,24 @@ async def analyze_unlisted_short(
         if api_key and len(api_key) > 10:
             try:
                 prompt = (
-                    f"You are the #1 YouTube Shorts Viral Growth & SEO Strategist.\n"
+                    "You are an elite YouTube Shorts Growth Strategist & SEO Expert. Write at the SAME high quality as the Gemini app.\n"
                     f"Channel: {channel.name} | Niche: {channel.niche} | Audience: {channel.target_audience} | Tone: {channel.tone}\n"
-                    f"Channel Mandatory Keywords: {', '.join(channel.keywords)}\n"
+                    f"Channel Keywords: {', '.join(channel.keywords)}\n"
                     f"Channel Default Lowercase Hashtags: {' '.join(channel.default_hashtags)}\n"
-                    f"Channel Description Style/Footer: {channel.default_description[:200]}\n"
+                    f"Channel Description Footer: {channel.default_description[:200]}\n"
                     f"Existing title: {current_title}\n"
-                    f"Existing description: {current_description[:280]}\n"
+                    f"Existing description: {current_description[:350]}\n"
                     f"Creator note: {user_hint}\n"
                     f"{meta_extra}"
                     f"{niche_extra}"
-                    "Craft high-CTR, trending Shorts SEO that drives swipes-stopped, shares, saves, and comments:\n"
-                    "- title: 35-58 chars, emotional hook + curiosity gap + 1-2 relevant emojis (no ALL-CAPS spam)\n"
-                    "- description: line 1 strong hook (visible before 'more'), 1-2 keyword-rich sentences, short save/subscribe CTA, then lowercase hashtags\n"
-                    "- tags: 15-18 mixed broad + mid-tail + long-tail searchable tags\n"
-                    "- hashtags: 6-8 STRICTLY LOWERCASE hashtags (must include #shorts, #viral, #trending + niche/topic tags)\n"
-                    "- pinned_comment: short, irresistible reply trigger for comment velocity\n"
-                    "Return JSON ONLY:\n"
+                    "STRICT QUALITY RULES:\n"
+                    "- NEVER copy the creator's topic sentence verbatim as the title.\n"
+                    "- title: Creative, scroll-stopping, emotional/curiosity hook (38-58 chars) with 1-2 relevant emojis.\n"
+                    "- description: Line 1 = strong hook (visible before 'more'). Lines 2-3 = engaging story/meaning with naturally woven search keywords. Line 4 = save/share/subscribe CTA. End with clean lowercase hashtags.\n"
+                    "- tags: 15-20 REAL, high-volume searchable YouTube tags (short-tail, mid-tail & long-tail phrases). Do NOT combine a whole sentence into one tag.\n"
+                    "- hashtags: 6-10 REAL, natural, STRICTLY LOWERCASE hashtags (include #shorts, #viral, #trending + short searchable niche/topic tags). NEVER smash multiple words from the prompt into a giant hashtag.\n"
+                    "- pinned_comment: Short, irresistible question or chant driving immediate comments.\n"
+                    "Return ONLY valid JSON:\n"
                     '{"research":{"niche_analysis":"1 crisp sentence","viral_hook_type":"short trigger",'
                     '"retention_psychology":"1 crisp tip","viral_probability_score":94,'
                     '"recommended_posting_windows":["06:30","12:00","19:00"]},'
@@ -882,18 +1104,23 @@ async def analyze_unlisted_short(
                     '"hashtags":["#shorts","#viral","#trending"],"pinned_comment":"...",'
                     '"instagram_caption":"...","facebook_caption":"..."}}'
                 )
+                # Skip slow doomed URL fetch for unlisted/private Shorts (Google can't access them);
+                # go straight to fast Gemini SEO with thinking_budget=0 (~1-2s).
                 data = generate_json(
                     model=text_model,
                     prompt=prompt,
                     api_key=api_key,
-                    temperature=0.72,
-                    max_output_tokens=750,
+                    temperature=0.8,
+                    max_output_tokens=2048,
                 )
+                analysis_mode = "gemini_seo"
+
                 meta = apply_channel_seo_defaults(data.get("metadata", {}), channel)
                 meta["title"] = str(meta.get("title", "")).strip()[:100]
                 return {
                     "video_id": video_id,
-                    "analyzed_frames": False,
+                    "analyzed_frames": analysis_mode == "youtube_url",
+                    "analysis_mode": analysis_mode,
                     "warning": None,
                     "research": data.get("research", {}),
                     "metadata": meta,
@@ -925,12 +1152,14 @@ async def analyze_unlisted_short(
             },
         }
     finally:
-        # Always delete temporary uploaded file immediately
+        # Always delete temporary uploaded file immediately and reclaim memory
         if temp_path and temp_path.exists():
             try:
                 temp_path.unlink()
             except Exception:
                 pass
+        from .services.scheduler import run_memory_gc
+        run_memory_gc(max_temp_age_seconds=3600)
 
 
 @app.post("/api/youtube/unlisted/{video_id}/update")

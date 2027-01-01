@@ -1,10 +1,18 @@
-"""Persistent local scheduler using APScheduler for delayed YouTube publishing."""
+"""Persistent local scheduler using APScheduler for delayed YouTube publishing
+and periodic memory/temp-file garbage collection on small VMs.
+"""
+import ctypes
+import gc
 import logging
+import time
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import Path
+from typing import Dict, Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from .. import db
+from ..config import CLIPS_DIR, THUMBNAILS_DIR
 from ..models.channel import resolve_channel
 from .youtube_publisher import YouTubePublisher
 
@@ -13,7 +21,45 @@ logger = logging.getLogger(__name__)
 _scheduler: Optional[BackgroundScheduler] = None
 
 
+def run_memory_gc(max_temp_age_seconds: int = 3600) -> Dict[str, int]:
+    """Reclaim Python heap memory (plus Linux glibc malloc_trim) and delete stale temp files."""
+    collected = gc.collect()
+
+    # Ask Linux glibc allocator to return freed pages to the OS
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        if hasattr(libc, "malloc_trim"):
+            libc.malloc_trim(0)
+    except Exception:
+        pass
+
+    removed_tmp = 0
+    cutoff = time.time() - max_temp_age_seconds
+    for folder in (CLIPS_DIR, THUMBNAILS_DIR):
+        if not folder.exists():
+            continue
+        for f in folder.glob("tmp_*"):
+            try:
+                if f.is_file() and f.stat().st_mtime < cutoff:
+                    f.unlink()
+                    removed_tmp += 1
+            except Exception:
+                pass
+
+    logger.info(f"GC complete: collected={collected} objects, removed_tmp={removed_tmp} file(s).")
+    return {"collected_objects": collected, "removed_temp_files": removed_tmp}
+
+
 def _execute_scheduled_publish(job_id: str) -> None:
+    """Enqueue scheduled publish into the global single-worker FIFO queue so
+    multi-channel schedules NEVER overlap or mix — strictly 1 task at a time.
+    """
+    from .task_queue import enqueue_job
+
+    enqueue_job(job_id, _run_scheduled_publish_worker, job_id)
+
+
+def _run_scheduled_publish_worker(job_id: str) -> None:
     job = db.get_job(job_id)
     if not job:
         return
@@ -44,6 +90,9 @@ def _execute_scheduled_publish(job_id: str) -> None:
 
         db.update_job(
             job_id,
+            status="completed",
+            stage="done",
+            progress=100,
             publish_status="published" if not res["simulated"] else "published_sim",
             video_path=None if not res["simulated"] else job.get("video_path"),
             video_url=None if not res["simulated"] else job.get("video_url"),
@@ -63,6 +112,13 @@ def get_scheduler() -> BackgroundScheduler:
         _scheduler = BackgroundScheduler(timezone=timezone.utc)
         _scheduler.start()
         restore_pending_schedules()
+        # Periodic memory & stale temp-file GC every 30 minutes
+        _scheduler.add_job(
+            run_memory_gc,
+            trigger=IntervalTrigger(minutes=30),
+            id="periodic_memory_gc",
+            replace_existing=True,
+        )
     return _scheduler
 
 

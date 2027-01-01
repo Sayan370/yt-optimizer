@@ -7,7 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body class="antialiased">
 
@@ -33,7 +33,7 @@
         <button class="tab-btn" data-tab="unlisted">🔗 Optimize Unlisted</button>
         <button class="tab-btn" data-tab="public">📊 Boost Public</button>
         <button class="tab-btn" data-tab="channels">📺 Channels</button>
-        <button class="tab-btn" data-tab="schedule">📅 Schedule Queue <span id="nav-sched-count" class="badge badge-violet hidden">0</span></button>
+        <button class="tab-btn" data-tab="schedule">🔔 Task Queue <span id="nav-sched-count" class="badge badge-violet hidden">0</span></button>
         <button class="tab-btn" data-tab="library">🎞️ Library</button>
       </nav>
 
@@ -65,7 +65,7 @@
       <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="unlisted">🔗 Optimize Unlisted</button>
       <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="public">📊 Boost Public</button>
       <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="channels">📺 Channels</button>
-      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="schedule">📅 Schedule Queue</button>
+      <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="schedule">🔔 Task Queue</button>
       <button class="sidebar-tab-btn tab-btn w-full justify-start" data-tab="library">🎞️ Library</button>
     </div>
 
@@ -143,6 +143,24 @@
               <div>
                 <label class="block text-xs font-semibold text-slate-300 mb-1.5">Clip Transition</label>
                 <select id="up-transition-select" class="input-field text-xs"></select>
+              </div>
+            </div>
+
+            <div class="p-3 rounded-xl bg-violet-500/10 border border-violet-500/25 space-y-2">
+              <label class="flex items-center gap-2 text-xs font-semibold text-violet-200 cursor-pointer">
+                <input id="up-auto-publish" type="checkbox" class="accent-violet-500" />
+                <span>⚡ Analyze &amp; Post Directly to YouTube (skip manual review)</span>
+              </label>
+              <div id="up-auto-opts" class="hidden grid grid-cols-2 gap-2 pt-1">
+                <select id="up-auto-privacy" class="input-field text-[11px]">
+                  <option value="public">Public</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="private">Private</option>
+                </select>
+                <select id="up-auto-ai" class="input-field text-[11px]">
+                  <option value="yes">AI Content: Yes</option>
+                  <option value="no">AI Content: No</option>
+                </select>
               </div>
             </div>
 
@@ -826,10 +844,13 @@
       <div class="card p-5">
         <div class="flex items-center justify-between mb-4">
           <div>
-            <h2 class="text-base font-bold">📅 Scheduled Shorts Queue</h2>
-            <p class="text-xs text-slate-400">Manage upcoming automated publishes across your channel.</p>
+            <h2 class="text-base font-bold">🔔 Background AI Task Queue</h2>
+            <p class="text-xs text-slate-400">Runs 1 task at a time across all channels — safe to refresh or close the browser. Click a completed notification to open &amp; clear it.</p>
           </div>
-          <button id="btn-refresh-schedule" class="btn-secondary text-xs">🔄 Refresh</button>
+          <div class="flex gap-2 shrink-0">
+            <button id="btn-clear-queue" type="button" class="btn-secondary text-xs text-rose-300">🧹 Clear Queue</button>
+            <button id="btn-refresh-schedule" class="btn-secondary text-xs">🔄 Refresh</button>
+          </div>
         </div>
         <div id="schedule-list" class="space-y-3"></div>
       </div>
@@ -936,8 +957,32 @@
     </form>
   </div>
 
+  <!-- Safety Confirmation Modal before Posting/Updating on YouTube -->
+  <div id="confirm-post-modal" class="modal-backdrop hidden" style="z-index: 100;">
+    <div class="card w-full max-w-md p-6 space-y-4 border-amber-500/40 shadow-2xl">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-xl shrink-0">⚠️</div>
+        <div>
+          <h3 class="text-base font-extrabold text-white">Confirm YouTube Action</h3>
+          <p class="text-xs text-slate-400">Double-check the target channel before continuing.</p>
+        </div>
+      </div>
+      <div class="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs">
+        <div class="text-slate-300">Are you sure you want to <b id="cp-action-text" class="text-white">post this video</b> to:</div>
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-200 text-sm font-extrabold">
+          📺 <span id="cp-channel-name">Channel</span>
+        </div>
+        <div id="cp-video-title" class="text-[11px] text-slate-400 truncate pt-1"></div>
+      </div>
+      <div class="flex gap-2.5 justify-end">
+        <button id="btn-cp-cancel" type="button" class="btn-secondary text-xs px-4">Cancel</button>
+        <button id="btn-cp-confirm" type="button" class="btn-primary text-xs px-4">✓ Yes, Continue</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=17"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

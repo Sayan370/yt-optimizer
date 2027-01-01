@@ -2,7 +2,7 @@
 import json
 import logging
 from typing import Optional, Tuple
-from ..models.channel import ChannelProfile
+from ..models.channel import ChannelProfile, build_channel_instructions
 from ..models.schemas import MarketResearchData, Storyboard, ViralMetadata
 
 logger = logging.getLogger(__name__)
@@ -36,12 +36,7 @@ class MarketResearchSeoAgent:
         We have just stitched a seamless {storyboard.total_duration_seconds}-second ({storyboard.clip_count} clips) vertical Short.
 
         TOPIC: {topic}
-        CHANNEL: {channel.name} ({channel.niche})
-        AUDIENCE: {channel.target_audience}
-        TONE: {channel.tone}
-        CHANNEL MANDATORY KEYWORDS: {", ".join(channel.keywords)}
-        CHANNEL DEFAULT LOWERCASE HASHTAGS: {" ".join(channel.default_hashtags)}
-        CHANNEL DESCRIPTION FOOTER/STYLE: {channel.default_description[:200]}
+        {build_channel_instructions(channel)}
         HOOK: {storyboard.hook_3s}
         FULL VOICEOVER: {storyboard.full_voiceover}
         BEST DEFAULT HOURS: {", ".join(channel.best_posting_hours)}

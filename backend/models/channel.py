@@ -89,6 +89,26 @@ def resolve_channel(channel_id: str) -> ChannelProfile:
     return all_ch[0] if all_ch else DEFAULT_CHANNEL
 
 
+def build_channel_instructions(channel: ChannelProfile) -> str:
+    """Build a unified brand/SEO instruction block from the channel profile so
+    every Gemini call (Create, Upload, Unlisted, Boost Public) understands the
+    channel's identity, default keywords/tags, hashtags, and description style.
+    """
+    return (
+        "CHANNEL BRAND & DEFAULT INSTRUCTIONS (always follow these):\n"
+        f"- Channel Name: {channel.name}\n"
+        f"- Niche / Theme: {channel.niche or 'General'}\n"
+        f"- Target Audience: {channel.target_audience or 'Shorts viewers'}\n"
+        f"- Brand Tone & Voice: {channel.tone or 'Engaging, authentic, high-retention'}\n"
+        f"- Default Keywords / Tags: {', '.join(channel.keywords) if channel.keywords else '(none set)'}\n"
+        f"- Default Lowercase Hashtags: {' '.join(channel.default_hashtags) if channel.default_hashtags else '#shorts #viral'}\n"
+        f"- Default Description Template / Footer: {channel.default_description.strip() if channel.default_description else '(none set)'}\n"
+        f"- Preferred Posting Windows: {', '.join(channel.best_posting_hours)}\n"
+        "Use the channel's keywords, hashtags, tone, and description style as your baseline "
+        "and build viral, topic-specific titles, descriptions, tags, and lowercase hashtags around them.\n"
+    )
+
+
 def apply_channel_seo_defaults(meta: Dict, channel: ChannelProfile) -> Dict:
     """Merge channel default hashtags (strictly lowercase), keywords/tags, and
     default description footer into any generated SEO metadata dictionary.

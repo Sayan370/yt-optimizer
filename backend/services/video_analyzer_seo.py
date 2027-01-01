@@ -6,7 +6,7 @@ and generates viral SEO metadata + suitable music recommendations.
 """
 import logging
 from typing import Any, Dict, Optional, Tuple
-from ..models.channel import ChannelProfile
+from ..models.channel import ChannelProfile, build_channel_instructions
 from ..models.schemas import MarketResearchData, ViralMetadata
 from .gemini_client import analyze_video_json
 
@@ -51,15 +51,7 @@ class VideoAnalyzerSeoAgent:
         You are the world's top YouTube Shorts Viral Strategist, Retention Editor, SEO Engineer, and Music Supervisor.
         Watch this ACTUAL {duration_seconds}-second vertical YouTube Short carefully — analyze every scene, subject, emotion, lighting, pacing, and transition.{hint_block}
 
-        TARGET CHANNEL:
-        - Name: {channel.name}
-        - Niche: {channel.niche}
-        - Target Audience: {channel.target_audience}
-        - Channel Tone: {channel.tone}
-        - Channel Mandatory Keywords: {", ".join(channel.keywords)}
-        - Channel Default Lowercase Hashtags: {" ".join(channel.default_hashtags)}
-        - Channel Description Footer/Style: {channel.default_description[:200]}
-        - Best Default Hours: {", ".join(channel.best_posting_hours)}
+        {build_channel_instructions(channel)}
 
         Generate a complete viral launch package based strictly on what you actually SEE in the video:
         1. `visual_analysis`: concise breakdown of what happens in the video, key emotional shift, and best timestamp (in seconds) for the eye-catchy thumbnail frame.
