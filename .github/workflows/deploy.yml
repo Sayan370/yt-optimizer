@@ -35,9 +35,21 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         env:
           DEPLOY_BRANCH: ${{ github.ref_name }}
-          ENV_FILE: ${{ secrets.ENV_FILE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TEXT_MODEL: ${{ secrets.GEMINI_TEXT_MODEL }}
+          VEO_MODEL_ID: ${{ secrets.VEO_MODEL_ID }}
+          IMAGEN_MODEL_ID: ${{ secrets.IMAGEN_MODEL_ID }}
+          GEMINI_FALLBACK_MODEL: ${{ secrets.GEMINI_FALLBACK_MODEL }}
+          MAX_CLIP_SECONDS: ${{ secrets.MAX_CLIP_SECONDS }}
+          YOUTUBE_CLIENT_SECRET_PATH: ${{ secrets.YOUTUBE_CLIENT_SECRET_PATH }}
+          YOUTUBE_TOKEN_PATH: ${{ secrets.YOUTUBE_TOKEN_PATH }}
+          YOUTUBE_REDIRECT_URI: ${{ secrets.YOUTUBE_REDIRECT_URI }}
+          HOST: ${{ secrets.HOST }}
+          PORT: ${{ secrets.PORT }}
+          DEFAULT_TIMEZONE: ${{ secrets.DEFAULT_TIMEZONE }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
         with:
-          envs: DEPLOY_BRANCH,ENV_FILE
+          envs: DEPLOY_BRANCH,GEMINI_API_KEY,GEMINI_TEXT_MODEL,VEO_MODEL_ID,IMAGEN_MODEL_ID,GEMINI_FALLBACK_MODEL,MAX_CLIP_SECONDS,YOUTUBE_CLIENT_SECRET_PATH,YOUTUBE_TOKEN_PATH,YOUTUBE_REDIRECT_URI,HOST,PORT,DEFAULT_TIMEZONE,AUTH_SECRET
           host: ${{ secrets.ORACLE_HOST }}
           username: ${{ secrets.ORACLE_USER }}
           key: ${{ secrets.ORACLE_SSH_KEY }}
@@ -51,11 +63,26 @@ jobs:
             git fetch origin "$DEPLOY_BRANCH"
             git reset --hard "origin/$DEPLOY_BRANCH"
 
-            if [ -n "$ENV_FILE" ]; then
-              echo "Writing .env from GitHub Secret (chmod 600)..."
-              printf '%s\n' "$ENV_FILE" > "$APP_DIR/.env"
-              chmod 600 "$APP_DIR/.env"
-            fi
+            echo "Deleting existing .env and reconstructing fresh .env from GitHub Secrets..."
+            rm -f "$APP_DIR/.env"
+            {
+              echo "GEMINI_API_KEY=${GEMINI_API_KEY}"
+              echo "GEMINI_TEXT_MODEL=${GEMINI_TEXT_MODEL:-gemini-helium}"
+              echo "VEO_MODEL_ID=${VEO_MODEL_ID:-gemini-omni-1.2-flash}"
+              echo "IMAGEN_MODEL_ID=${IMAGEN_MODEL_ID:-gemini-nano-banana-3}"
+              echo "GEMINI_FALLBACK_MODEL=${GEMINI_FALLBACK_MODEL:-gemini-3.5-flash-lite}"
+              echo "MAX_CLIP_SECONDS=${MAX_CLIP_SECONDS:-10}"
+              echo "YOUTUBE_CLIENT_SECRET_PATH=${YOUTUBE_CLIENT_SECRET_PATH:-storage/db/client_secret.json}"
+              echo "YOUTUBE_TOKEN_PATH=${YOUTUBE_TOKEN_PATH:-storage/db/youtube_token.json}"
+              echo "YOUTUBE_REDIRECT_URI=${YOUTUBE_REDIRECT_URI:-http://localhost:8000/api/youtube/callback}"
+              echo "HOST=${HOST:-127.0.0.1}"
+              echo "PORT=${PORT:-8000}"
+              echo "DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE:-UTC}"
+              if [ -n "$AUTH_SECRET" ]; then echo "AUTH_SECRET=${AUTH_SECRET}"; fi
+            } > "$APP_DIR/.env"
+            chmod 600 "$APP_DIR/.env"
+            echo "Reconstructed .env keys:"
+            cut -d= -f1 "$APP_DIR/.env"
 
             echo "Installing/updating Python dependencies..."
             source .venv/bin/activate
