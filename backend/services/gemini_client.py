@@ -122,17 +122,25 @@ def generate_json(
                             config=cfg,
                         )
                     except Exception as cfg_err:
-                        # Retry once without thinking_config if this model rejects it
-                        if "thinking" in str(cfg_err).lower():
-                            response = client.models.generate_content(
-                                model=current_model,
-                                contents=prompt,
-                                config=types.GenerateContentConfig(
-                                    response_mime_type="application/json",
-                                    temperature=temperature,
-                                    max_output_tokens=max_output_tokens,
-                                ),
-                            )
+                        err_l = str(cfg_err).lower()
+                        if any(k in err_l for k in ("thinking", "invalid_argument", "400", "unknown field", "not supported")):
+                            logger.info(f"Retrying {current_model} with plain JSON config ({cfg_err})")
+                            try:
+                                response = client.models.generate_content(
+                                    model=current_model,
+                                    contents=prompt,
+                                    config=types.GenerateContentConfig(
+                                        response_mime_type="application/json",
+                                        temperature=temperature,
+                                        max_output_tokens=max_output_tokens,
+                                    ),
+                                )
+                            except Exception as json_cfg_err:
+                                logger.info(f"Retrying {current_model} with minimal config ({json_cfg_err})")
+                                response = client.models.generate_content(
+                                    model=current_model,
+                                    contents=prompt,
+                                )
                         else:
                             raise
                     return _extract_json(response.text or "")
